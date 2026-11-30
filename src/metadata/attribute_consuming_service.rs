@@ -1,9 +1,9 @@
 use crate::attribute::AttributeValue;
 use crate::metadata::LocalizedName;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use crate::traits::ToXml;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 const NAME: &str = "md:AttributeConsumingService";
 
@@ -21,46 +21,31 @@ pub struct AttributeConsumingService {
     pub request_attributes: Vec<RequestedAttribute>,
 }
 
-impl TryFrom<AttributeConsumingService> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for AttributeConsumingService {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let index = self.index.to_string();
+        let is_default = self.is_default.map(|is_default| is_default.to_string());
 
-    fn try_from(value: AttributeConsumingService) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
+        writer
+            .create_element(NAME)
+            .with_attribute(("index", index.as_str()))
+            .with_attributes(is_default.as_deref().map(|v| ("isDefault", v)))
+            .write_inner_content(|writer| {
+                for name in &self.service_names {
+                    name.write_xml(writer, "md:ServiceName")?;
+                }
 
-impl TryFrom<&AttributeConsumingService> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AttributeConsumingService) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(NAME);
-
-        root.push_attribute(("index", value.index.to_string().as_ref()));
-        if let Some(is_default) = &value.is_default {
-            root.push_attribute(("isDefault", is_default.to_string().as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-
-        for name in &value.service_names {
-            writer.write_event(name.to_xml("md:ServiceName")?)?;
-        }
-
-        if let Some(service_descriptions) = &value.service_descriptions {
-            for name in service_descriptions {
-                writer.write_event(name.to_xml("md:ServiceDescription")?)?;
-            }
-        }
-        for request_attributes in &value.request_attributes {
-            let event: Event<'_> = request_attributes.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                if let Some(service_descriptions) = &self.service_descriptions {
+                    for name in service_descriptions {
+                        name.write_xml(writer, "md:ServiceDescription")?;
+                    }
+                }
+                for request_attributes in &self.request_attributes {
+                    request_attributes.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -80,43 +65,24 @@ pub struct RequestedAttribute {
     pub is_required: Option<bool>,
 }
 
-impl TryFrom<RequestedAttribute> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for RequestedAttribute {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let is_required = self.is_required.map(|is_required| is_required.to_string());
 
-    fn try_from(value: RequestedAttribute) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&RequestedAttribute> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &RequestedAttribute) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(REQUESTED_ATTRIBUTE_NAME);
-        root.push_attribute(("Name", value.name.as_ref()));
-        if let Some(name_format) = &value.name_format {
-            root.push_attribute(("NameFormat", name_format.as_ref()));
-        }
-        if let Some(friendly_name) = &value.friendly_name {
-            root.push_attribute(("FriendlyName", friendly_name.as_ref()));
-        }
-        if let Some(is_required) = &value.is_required {
-            root.push_attribute(("isRequired", is_required.to_string().as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(values) = &value.values {
-            for value in values {
-                let event: Event<'_> = value.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(REQUESTED_ATTRIBUTE_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        writer
+            .create_element(REQUESTED_ATTRIBUTE_NAME)
+            .with_attribute(("Name", self.name.as_str()))
+            .with_attributes(self.name_format.as_deref().map(|v| ("NameFormat", v)))
+            .with_attributes(self.friendly_name.as_deref().map(|v| ("FriendlyName", v)))
+            .with_attributes(is_required.as_deref().map(|v| ("isRequired", v)))
+            .write_inner_content(|writer| {
+                if let Some(values) = &self.values {
+                    for value in values {
+                        value.write_xml(writer)?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }

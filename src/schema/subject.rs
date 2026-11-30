@@ -1,8 +1,9 @@
+use crate::traits::ToXml;
 use chrono::prelude::*;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesText;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 pub enum SubjectType<'a> {
     BaseId,
@@ -20,30 +21,14 @@ impl<'a> SubjectType<'a> {
     }
 }
 
-impl<'a> TryFrom<SubjectType<'a>> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: SubjectType) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl<'a> TryFrom<&SubjectType<'a>> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &SubjectType) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let elem_name = value.saml_element_name();
-        let root = BytesStart::new(elem_name);
-        writer.write_event(Event::Start(root))?;
-        if let SubjectType::NameId(content) = value {
-            writer.write_event(Event::Text(BytesText::from_escaped(*content)))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(elem_name)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl<'a> ToXml for SubjectType<'a> {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let element = writer.create_element(self.saml_element_name());
+        match self {
+            SubjectType::NameId(content) => element.write_text_content(BytesText::new(content))?,
+            _ => element.write_inner_content(|_| Ok(()))?,
+        };
+        Ok(())
     }
 }
 
@@ -58,38 +43,23 @@ pub struct Subject {
     pub subject_confirmations: Option<Vec<SubjectConfirmation>>,
 }
 
-impl TryFrom<Subject> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: Subject) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Subject> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Subject) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(NAME);
-        root.push_attribute(SCHEMA);
-
-        writer.write_event(Event::Start(root))?;
-        if let Some(name_id) = &value.name_id {
-            let event: Event<'_> = name_id.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(subject_confirmations) = &value.subject_confirmations {
-            for confirmation in subject_confirmations {
-                let event: Event<'_> = confirmation.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for Subject {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(NAME)
+            .with_attribute(SCHEMA)
+            .write_inner_content(|writer| {
+                if let Some(name_id) = &self.name_id {
+                    name_id.write_xml(writer)?;
+                }
+                if let Some(subject_confirmations) = &self.subject_confirmations {
+                    for confirmation in subject_confirmations {
+                        confirmation.write_xml(writer)?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -108,32 +78,13 @@ impl SubjectNameID {
     }
 }
 
-impl TryFrom<SubjectNameID> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: SubjectNameID) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&SubjectNameID> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &SubjectNameID) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(SubjectNameID::name());
-
-        if let Some(format) = &value.format {
-            root.push_attribute(("Format", format.as_ref()));
-        }
-
-        writer.write_event(Event::Start(root))?;
-        writer.write_event(Event::Text(BytesText::from_escaped(value.value.as_str())))?;
-        writer.write_event(Event::End(BytesEnd::new(SubjectNameID::name())))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for SubjectNameID {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(SubjectNameID::name())
+            .with_attributes(self.format.as_deref().map(|v| ("Format", v)))
+            .write_text_content(BytesText::new(self.value.as_str()))?;
+        Ok(())
     }
 }
 
@@ -149,37 +100,21 @@ pub struct SubjectConfirmation {
     pub subject_confirmation_data: Option<SubjectConfirmationData>,
 }
 
-impl TryFrom<SubjectConfirmation> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: SubjectConfirmation) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&SubjectConfirmation> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &SubjectConfirmation) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(SUBJECT_CONFIRMATION_NAME);
-        if let Some(method) = &value.method {
-            root.push_attribute(("Method", method.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-        if let Some(name_id) = &value.name_id {
-            let event: Event<'_> = name_id.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(subject_confirmation_data) = &value.subject_confirmation_data {
-            let event: Event<'_> = subject_confirmation_data.try_into()?;
-            writer.write_event(event)?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(SUBJECT_CONFIRMATION_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for SubjectConfirmation {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(SUBJECT_CONFIRMATION_NAME)
+            .with_attributes(self.method.as_deref().map(|v| ("Method", v)))
+            .write_inner_content(|writer| {
+                if let Some(name_id) = &self.name_id {
+                    name_id.write_xml(writer)?;
+                }
+                if let Some(subject_confirmation_data) = &self.subject_confirmation_data {
+                    subject_confirmation_data.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -201,53 +136,27 @@ pub struct SubjectConfirmationData {
     pub content: Option<String>,
 }
 
-impl TryFrom<SubjectConfirmationData> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for SubjectConfirmationData {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let not_before = self
+            .not_before
+            .map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true));
+        let not_on_or_after = self
+            .not_on_or_after
+            .map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true));
 
-    fn try_from(value: SubjectConfirmationData) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
+        let element = writer
+            .create_element(SUBJECT_CONFIRMATION_DATA_NAME)
+            .with_attributes(not_before.as_deref().map(|v| ("NotBefore", v)))
+            .with_attributes(not_on_or_after.as_deref().map(|v| ("NotOnOrAfter", v)))
+            .with_attributes(self.recipient.as_deref().map(|v| ("Recipient", v)))
+            .with_attributes(self.in_response_to.as_deref().map(|v| ("InResponseTo", v)))
+            .with_attributes(self.address.as_deref().map(|v| ("Address", v)));
 
-impl TryFrom<&SubjectConfirmationData> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &SubjectConfirmationData) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(SUBJECT_CONFIRMATION_DATA_NAME);
-        if let Some(not_before) = &value.not_before {
-            root.push_attribute((
-                "NotBefore",
-                not_before
-                    .to_rfc3339_opts(SecondsFormat::Millis, true)
-                    .as_ref(),
-            ));
-        }
-        if let Some(not_on_or_after) = &value.not_on_or_after {
-            root.push_attribute((
-                "NotOnOrAfter",
-                not_on_or_after
-                    .to_rfc3339_opts(SecondsFormat::Millis, true)
-                    .as_ref(),
-            ));
-        }
-        if let Some(recipient) = &value.recipient {
-            root.push_attribute(("Recipient", recipient.as_ref()));
-        }
-        if let Some(in_response_to) = &value.in_response_to {
-            root.push_attribute(("InResponseTo", in_response_to.as_ref()));
-        }
-        if let Some(address) = &value.address {
-            root.push_attribute(("Address", address.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-        if let Some(content) = &value.content {
-            writer.write_event(Event::Text(BytesText::from_escaped(content)))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(SUBJECT_CONFIRMATION_DATA_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        match &self.content {
+            Some(content) => element.write_text_content(BytesText::new(content))?,
+            None => element.write_inner_content(|_| Ok(()))?,
+        };
+        Ok(())
     }
 }

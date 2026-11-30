@@ -1,10 +1,11 @@
 use crate::crypto::CertificateDer;
 use crate::key_info::{KeyInfo, X509Data};
+use crate::traits::ToXml;
 use base64::{engine::general_purpose, Engine as _};
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesText;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 use std::str::FromStr;
 
 const NAME: &str = "ds:Signature";
@@ -84,40 +85,23 @@ impl Signature {
     }
 }
 
-impl TryFrom<Signature> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: Signature) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Signature> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Signature) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(NAME);
-        root.push_attribute(SCHEMA);
-        if let Some(id) = &value.id {
-            root.push_attribute(("Id", id.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-        let event: Event<'_> = (&value.signed_info).try_into()?;
-        writer.write_event(event)?;
-        let event: Event<'_> = (&value.signature_value).try_into()?;
-        writer.write_event(event)?;
-        if let Some(key_infos) = &value.key_info {
-            for key_info in key_infos {
-                let event: Event<'_> = key_info.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for Signature {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(NAME)
+            .with_attribute(SCHEMA)
+            .with_attributes(self.id.as_deref().map(|id| ("Id", id)))
+            .write_inner_content(|writer| {
+                self.signed_info.write_xml(writer)?;
+                self.signature_value.write_xml(writer)?;
+                if let Some(key_infos) = &self.key_info {
+                    for key_info in key_infos {
+                        key_info.write_xml(writer)?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -131,32 +115,15 @@ pub struct SignatureValue {
     pub base64_content: Option<String>,
 }
 
-impl TryFrom<SignatureValue> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: SignatureValue) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&SignatureValue> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &SignatureValue) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(SIGNATURE_VALUE_NAME);
-        if let Some(id) = &value.id {
-            root.push_attribute(("Id", id.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-        if let Some(ref base64_content) = value.base64_content {
-            writer.write_event(Event::Text(BytesText::from_escaped(base64_content)))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(SIGNATURE_VALUE_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for SignatureValue {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(SIGNATURE_VALUE_NAME)
+            .with_attributes(self.id.as_deref().map(|id| ("Id", id)))
+            .write_text_content(BytesText::new(
+                self.base64_content.as_deref().unwrap_or_default(),
+            ))?;
+        Ok(())
     }
 }
 
@@ -174,37 +141,20 @@ pub struct SignedInfo {
     pub reference: Vec<Reference>,
 }
 
-impl TryFrom<SignedInfo> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: SignedInfo) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&SignedInfo> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &SignedInfo) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(SIGNED_INFO_NAME);
-        if let Some(id) = &value.id {
-            root.push_attribute(("Id", id.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-        let event: Event<'_> = (&value.canonicalization_method).try_into()?;
-        writer.write_event(event)?;
-        let event: Event<'_> = (&value.signature_method).try_into()?;
-        writer.write_event(event)?;
-        for reference in &value.reference {
-            let event: Event<'_> = reference.try_into()?;
-            writer.write_event(event)?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(SIGNED_INFO_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for SignedInfo {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(SIGNED_INFO_NAME)
+            .with_attributes(self.id.as_deref().map(|id| ("Id", id)))
+            .write_inner_content(|writer| {
+                self.canonicalization_method.write_xml(writer)?;
+                self.signature_method.write_xml(writer)?;
+                for reference in &self.reference {
+                    reference.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -216,26 +166,13 @@ pub struct CanonicalizationMethod {
     pub algorithm: String,
 }
 
-impl TryFrom<CanonicalizationMethod> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: CanonicalizationMethod) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&CanonicalizationMethod> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &CanonicalizationMethod) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(CANONICALIZATION_METHOD);
-        root.push_attribute(("Algorithm", value.algorithm.as_ref()));
-        writer.write_event(Event::Empty(root))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for CanonicalizationMethod {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(CANONICALIZATION_METHOD)
+            .with_attribute(("Algorithm", self.algorithm.as_str()))
+            .write_empty()?;
+        Ok(())
     }
 }
 
@@ -251,44 +188,25 @@ pub struct SignatureMethod {
     pub hmac_output_length: Option<usize>,
 }
 
-impl TryFrom<SignatureMethod> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for SignatureMethod {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let root = writer
+            .create_element(SIGNATURE_METHOD_NAME)
+            .with_attribute(("Algorithm", self.algorithm.value()));
 
-    fn try_from(value: SignatureMethod) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&SignatureMethod> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &SignatureMethod) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-
-        let mut root = BytesStart::new(SIGNATURE_METHOD_NAME);
-        root.push_attribute(("Algorithm", value.algorithm.value()));
-
-        if let Some(hmac_output_length) = &value.hmac_output_length {
-            writer.write_event(Event::Start(root))?;
-
-            writer.write_event(Event::Start(BytesStart::new(HMAC_OUTPUT_LENGTH_NAME)))?;
-
-            writer.write_event(Event::Text(BytesText::from_escaped(
-                hmac_output_length.to_string(),
-            )))?;
-
-            writer.write_event(Event::End(BytesEnd::new(HMAC_OUTPUT_LENGTH_NAME)))?;
-
-            writer.write_event(Event::End(BytesEnd::new(SIGNATURE_METHOD_NAME)))?;
-            writer.write_event(Event::End(BytesEnd::new(SIGNATURE_METHOD_NAME)))?;
+        if let Some(hmac_output_length) = &self.hmac_output_length {
+            let hmac_output_length = hmac_output_length.to_string();
+            root.write_inner_content(|writer| {
+                writer
+                    .create_element(HMAC_OUTPUT_LENGTH_NAME)
+                    .write_text_content(BytesText::new(&hmac_output_length))?;
+                Ok(())
+            })?;
         } else {
-            writer.write_event(Event::Empty(root))?;
+            root.write_empty()?;
         }
 
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        Ok(())
     }
 }
 
@@ -349,39 +267,24 @@ pub struct Transform {
     pub xpath: Option<String>,
 }
 
-impl TryFrom<Transform> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for Transform {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let root = writer
+            .create_element(TRANSFORM_NAME)
+            .with_attribute(("Algorithm", self.algorithm.as_str()));
 
-    fn try_from(value: Transform) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Transform> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Transform) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(TRANSFORM_NAME);
-        root.push_attribute(("Algorithm", value.algorithm.as_ref()));
-
-        if let Some(xpath) = &value.xpath {
-            writer.write_event(Event::Start(root))?;
-
-            let xpath_root = Event::Start(BytesStart::new(XPATH_NAME));
-            writer.write_event(xpath_root)?;
-            writer.write_event(Event::Text(BytesText::from_escaped(xpath)))?;
-            writer.write_event(Event::End(BytesEnd::new(XPATH_NAME)))?;
-
-            writer.write_event(Event::End(BytesEnd::new(TRANSFORM_NAME)))?;
+        if let Some(xpath) = &self.xpath {
+            root.write_inner_content(|writer| {
+                writer
+                    .create_element(XPATH_NAME)
+                    .write_text_content(BytesText::new(xpath))?;
+                Ok(())
+            })?;
         } else {
-            writer.write_event(Event::Empty(root))?;
+            root.write_empty()?;
         }
 
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        Ok(())
     }
 }
 
@@ -391,30 +294,17 @@ pub struct Transforms {
     pub transforms: Vec<Transform>,
 }
 
-impl TryFrom<Transforms> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: Transforms) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Transforms> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Transforms) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let root = BytesStart::new(TRANSFORMS_NAME);
-        writer.write_event(Event::Start(root))?;
-        for transform in &value.transforms {
-            let event: Event<'_> = transform.try_into()?;
-            writer.write_event(event)?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(TRANSFORMS_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for Transforms {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(TRANSFORMS_NAME)
+            .write_inner_content(|writer| {
+                for transform in &self.transforms {
+                    transform.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -426,26 +316,13 @@ pub struct DigestMethod {
     pub algorithm: DigestAlgorithm,
 }
 
-impl TryFrom<DigestMethod> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: DigestMethod) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&DigestMethod> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &DigestMethod) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(DIGEST_METHOD);
-        root.push_attribute(("Algorithm", value.algorithm.value()));
-        writer.write_event(Event::Empty(root))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for DigestMethod {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(DIGEST_METHOD)
+            .with_attribute(("Algorithm", self.algorithm.value()))
+            .write_empty()?;
+        Ok(())
     }
 }
 
@@ -479,29 +356,14 @@ pub struct DigestValue {
     #[serde(rename = "$value")]
     pub base64_content: Option<String>,
 }
-impl TryFrom<DigestValue> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: DigestValue) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&DigestValue> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &DigestValue) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let root = BytesStart::new(DIGEST_VALUE_NAME);
-        writer.write_event(Event::Start(root))?;
-        if let Some(ref base64_content) = value.base64_content {
-            writer.write_event(Event::Text(BytesText::from_escaped(base64_content)))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(DIGEST_VALUE_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for DigestValue {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(DIGEST_VALUE_NAME)
+            .write_text_content(BytesText::new(
+                self.base64_content.as_deref().unwrap_or_default(),
+            ))?;
+        Ok(())
     }
 }
 
@@ -524,48 +386,29 @@ pub struct Reference {
     pub id: Option<String>,
 }
 
-impl TryFrom<Reference> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for Reference {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(REFERENCE_NAME)
+            .with_attributes(self.id.as_deref().map(|id| ("Id", id)))
+            .with_attributes(self.uri.as_deref().map(|uri| ("URI", uri)))
+            .with_attributes(
+                self.reference_type
+                    .as_deref()
+                    .map(|reference_type| ("Type", reference_type)),
+            )
+            .write_inner_content(|writer| {
+                if let Some(transforms) = &self.transforms {
+                    transforms.write_xml(writer)?;
+                }
 
-    fn try_from(value: Reference) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Reference> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Reference) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(REFERENCE_NAME);
-        if let Some(id) = &value.id {
-            root.push_attribute(("Id", id.as_ref()));
-        }
-        if let Some(uri) = &value.uri {
-            root.push_attribute(("URI", uri.as_ref()));
-        }
-        if let Some(reference_type) = &value.reference_type {
-            root.push_attribute(("Type", reference_type.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(transforms) = &value.transforms {
-            let event: Event<'_> = transforms.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        let event: Event<'_> = (&value.digest_method).try_into()?;
-        writer.write_event(event)?;
-        if let Some(ref digest_value) = value.digest_value {
-            let event: Event<'_> = digest_value.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(REFERENCE_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                self.digest_method.write_xml(writer)?;
+                if let Some(digest_value) = &self.digest_value {
+                    digest_value.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 

@@ -1,8 +1,8 @@
 use crate::schema::{AuthnContextClassRef, AuthnContextDeclRef};
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use crate::traits::ToXml;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 use std::str::FromStr;
 
 const NAME: &str = "saml2p:RequestedAuthnContext";
@@ -18,44 +18,25 @@ pub struct RequestedAuthnContext {
     pub comparison: Option<AuthnContextComparison>,
 }
 
-impl TryFrom<RequestedAuthnContext> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: RequestedAuthnContext) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&RequestedAuthnContext> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &RequestedAuthnContext) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::from_content(NAME, NAME.len());
-        root.push_attribute(SCHEMA);
-
-        if let Some(comparison) = &value.comparison {
-            root.push_attribute(("Comparison", comparison.value()));
-        }
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(authn_context_class_refs) = &value.authn_context_class_refs {
-            for authn_context_class_ref in authn_context_class_refs {
-                let event: Event<'_> = authn_context_class_ref.try_into()?;
-                writer.write_event(event)?;
-            }
-        } else if let Some(authn_context_decl_refs) = &value.authn_context_decl_refs {
-            for authn_context_decl_ref in authn_context_decl_refs {
-                let event: Event<'_> = authn_context_decl_ref.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for RequestedAuthnContext {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(NAME)
+            .with_attribute(SCHEMA)
+            .with_attributes(self.comparison.as_ref().map(|c| ("Comparison", c.value())))
+            .write_inner_content(|writer| {
+                if let Some(authn_context_class_refs) = &self.authn_context_class_refs {
+                    for authn_context_class_ref in authn_context_class_refs {
+                        authn_context_class_ref.write_xml(writer)?;
+                    }
+                } else if let Some(authn_context_decl_refs) = &self.authn_context_decl_refs {
+                    for authn_context_decl_ref in authn_context_decl_refs {
+                        authn_context_decl_ref.write_xml(writer)?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 

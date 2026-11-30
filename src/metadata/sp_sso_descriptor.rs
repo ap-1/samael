@@ -1,13 +1,13 @@
-use crate::metadata::helpers::write_plain_element;
 use crate::metadata::{
     AttributeConsumingService, ContactPerson, Endpoint, Extensions, IndexedEndpoint, KeyDescriptor,
     Organization,
 };
+use crate::traits::ToXml;
 use chrono::prelude::*;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesText;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 const NAME: &str = "md:SPSSODescriptor";
 
@@ -50,128 +50,100 @@ pub struct SpSsoDescriptor {
     pub attribute_consuming_services: Option<Vec<AttributeConsumingService>>,
 }
 
-impl TryFrom<SpSsoDescriptor> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for SpSsoDescriptor {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let valid_until = self
+            .valid_until
+            .map(|valid_until| valid_until.to_rfc3339_opts(SecondsFormat::Secs, true));
+        let cache_duration = self
+            .cache_duration
+            .map(|cache_duration| cache_duration.to_string());
+        let want_assertions_signed = self
+            .want_assertions_signed
+            .map(|want_assertions_signed| want_assertions_signed.to_string());
+        let authn_requests_signed = self
+            .authn_requests_signed
+            .map(|authn_requests_signed| authn_requests_signed.to_string());
 
-    fn try_from(value: SpSsoDescriptor) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
+        writer
+            .create_element(NAME)
+            .with_attributes(self.id.as_deref().map(|v| ("ID", v)))
+            .with_attributes(valid_until.as_deref().map(|v| ("validUntil", v)))
+            .with_attributes(cache_duration.as_deref().map(|v| ("cacheDuration", v)))
+            .with_attributes(
+                self.protocol_support_enumeration
+                    .as_deref()
+                    .map(|v| ("protocolSupportEnumeration", v)),
+            )
+            .with_attributes(self.error_url.as_deref().map(|v| ("errorURL", v)))
+            .with_attributes(
+                want_assertions_signed
+                    .as_deref()
+                    .map(|v| ("WantAssertionsSigned", v)),
+            )
+            .with_attributes(
+                authn_requests_signed
+                    .as_deref()
+                    .map(|v| ("AuthnRequestsSigned", v)),
+            )
+            .write_inner_content(|writer| {
+                if let Some(extensions) = &self.extensions {
+                    extensions.write_xml(writer)?;
+                }
 
-impl TryFrom<&SpSsoDescriptor> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+                if let Some(key_descriptors) = &self.key_descriptors {
+                    for descriptor in key_descriptors {
+                        descriptor.write_xml(writer)?;
+                    }
+                }
 
-    fn try_from(value: &SpSsoDescriptor) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(NAME);
+                if let Some(organization) = &self.organization {
+                    organization.write_xml(writer)?;
+                }
 
-        if let Some(id) = &value.id {
-            root.push_attribute(("ID", id.as_ref()));
-        }
+                if let Some(contact_people) = &self.contact_people {
+                    for contact in contact_people {
+                        contact.write_xml(writer)?;
+                    }
+                }
 
-        if let Some(valid_until) = &value.valid_until {
-            root.push_attribute((
-                "validUntil",
-                valid_until
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-                    .as_ref(),
-            ));
-        }
+                if let Some(artifact_resolution_service) = &self.artifact_resolution_service {
+                    for service in artifact_resolution_service {
+                        service.write_xml(writer, "md:ArtifactResolutionService")?;
+                    }
+                }
 
-        if let Some(cache_duration) = &value.cache_duration {
-            root.push_attribute(("cacheDuration", cache_duration.to_string().as_ref()));
-        }
+                if let Some(single_logout_services) = &self.single_logout_services {
+                    for service in single_logout_services {
+                        service.write_xml(writer, "md:SingleLogoutService")?;
+                    }
+                }
 
-        if let Some(protocol_support_enumeration) = &value.protocol_support_enumeration {
-            root.push_attribute((
-                "protocolSupportEnumeration",
-                protocol_support_enumeration.as_ref(),
-            ));
-        }
+                if let Some(manage_name_id_services) = &self.manage_name_id_services {
+                    for service in manage_name_id_services {
+                        service.write_xml(writer, "md:ManageNameIDService")?;
+                    }
+                }
 
-        if let Some(error_url) = &value.error_url {
-            root.push_attribute(("errorURL", error_url.as_ref()));
-        }
+                if let Some(name_id_formats) = &self.name_id_formats {
+                    for format in name_id_formats {
+                        writer
+                            .create_element("md:NameIDFormat")
+                            .write_text_content(BytesText::new(format))?;
+                    }
+                }
 
-        if let Some(want_assertions_signed) = &value.want_assertions_signed {
-            root.push_attribute((
-                "WantAssertionsSigned",
-                want_assertions_signed.to_string().as_ref(),
-            ));
-        }
+                for service in &self.assertion_consumer_services {
+                    service.write_xml(writer, "md:AssertionConsumerService")?;
+                }
 
-        if let Some(authn_requests_signed) = &value.authn_requests_signed {
-            root.push_attribute((
-                "AuthnRequestsSigned",
-                authn_requests_signed.to_string().as_ref(),
-            ));
-        }
-
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(extensions) = &value.extensions {
-            let event: Event<'_> = extensions.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(key_descriptors) = &value.key_descriptors {
-            for descriptor in key_descriptors {
-                let event: Event<'_> = descriptor.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-
-        if let Some(organization) = &value.organization {
-            let event: Event<'_> = organization.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(contact_people) = &value.contact_people {
-            for contact in contact_people {
-                let event: Event<'_> = contact.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-
-        if let Some(artifact_resolution_service) = &value.artifact_resolution_service {
-            for service in artifact_resolution_service {
-                writer.write_event(service.to_xml("md:ArtifactResolutionService")?)?;
-            }
-        }
-
-        if let Some(single_logout_services) = &value.single_logout_services {
-            for service in single_logout_services {
-                writer.write_event(service.to_xml("md:SingleLogoutService")?)?;
-            }
-        }
-
-        if let Some(manage_name_id_services) = &value.manage_name_id_services {
-            for service in manage_name_id_services {
-                writer.write_event(service.to_xml("md:ManageNameIDService")?)?;
-            }
-        }
-
-        if let Some(name_id_formats) = &value.name_id_formats {
-            for format in name_id_formats {
-                write_plain_element(&mut writer, "md:NameIDFormat", format.as_ref())?;
-            }
-        }
-
-        for service in &value.assertion_consumer_services {
-            writer.write_event(service.to_xml("md:AssertionConsumerService")?)?;
-        }
-
-        if let Some(attribute_consuming_services) = &value.attribute_consuming_services {
-            for service in attribute_consuming_services {
-                let event: Event<'_> = service.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                if let Some(attribute_consuming_services) = &self.attribute_consuming_services {
+                    for service in attribute_consuming_services {
+                        service.write_xml(writer)?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }

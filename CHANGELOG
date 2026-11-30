@@ -5,7 +5,10 @@
 - add `EncryptedAssertion` and ability to decrypt it
 - fix `EntitiesDescriptor` failing to parse aggregates with a top-level `<Extensions>` element
 - add `Extensions` to role descriptors, with `mdui:UIInfo` (`UiInfo`, `Logo`) for display names, descriptions, logos and URLs
-- fix `LocalizedName` and `LocalizedUri` writing their text unescaped
+- replace the `TryFrom<&T> for Event` impls and `to_xml` methods with `write_xml`, which writes into a `quick_xml::Writer`; `ToXml` methods now return `std::io::Result`
+- fix text being written unescaped, which let attribute values inject XML into assertions
+- fix nested metadata repeating the XML declaration before every child
+- fix `SignatureMethod` writing its end tag twice when `HMACOutputLength` is set
 
 ## 0.0.18
 

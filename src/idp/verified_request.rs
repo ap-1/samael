@@ -1,7 +1,9 @@
-use quick_xml::events::Event;
+use quick_xml::Writer;
+use std::io::{self, Write};
 
 use crate::crypto::{decode_x509_cert, CertificateDer, Crypto, CryptoProvider};
 use crate::schema::AuthnRequest;
+use crate::traits::ToXml;
 
 use super::error::Error;
 
@@ -69,19 +71,9 @@ impl std::ops::Deref for VerifiedAuthnRequest {
     }
 }
 
-impl TryFrom<VerifiedAuthnRequest> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: VerifiedAuthnRequest) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&VerifiedAuthnRequest> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &VerifiedAuthnRequest) -> Result<Self, Self::Error> {
-        value.0.clone().try_into()
+impl ToXml for VerifiedAuthnRequest {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        self.0.write_xml(writer)
     }
 }
 

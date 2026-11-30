@@ -5,7 +5,6 @@ mod encryption_method;
 mod endpoint;
 mod entity_descriptor;
 mod extensions;
-mod helpers;
 mod key_descriptor;
 mod localized;
 mod organization;
@@ -27,15 +26,15 @@ pub use ui_info::{Logo, UiInfo};
 pub mod de {
     pub use quick_xml::de::*;
 }
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesText;
 use quick_xml::Writer;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 use serde::Deserialize;
 
 use crate::attribute::Attribute;
-use crate::metadata::helpers::write_plain_element;
 use crate::signature::Signature;
+use crate::traits::ToXml;
 use chrono::prelude::*;
 
 // HTTP_POST_BINDING is the official URN for the HTTP-POST binding (transport)
@@ -174,96 +173,67 @@ pub struct IdpSsoDescriptor {
 
 const NAME: &str = "md:IDPSSODescriptor";
 
-impl TryFrom<IdpSsoDescriptor> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for IdpSsoDescriptor {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let valid_until = self
+            .valid_until
+            .map(|valid_until| valid_until.to_rfc3339_opts(SecondsFormat::Secs, true));
+        let cache_duration = self
+            .cache_duration
+            .map(|cache_duration| cache_duration.to_string());
 
-    fn try_from(value: IdpSsoDescriptor) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
+        writer
+            .create_element(NAME)
+            .with_attributes(self.id.as_deref().map(|v| ("ID", v)))
+            .with_attributes(valid_until.as_deref().map(|v| ("validUntil", v)))
+            .with_attributes(cache_duration.as_deref().map(|v| ("cacheDuration", v)))
+            .with_attributes(
+                self.protocol_support_enumeration
+                    .as_deref()
+                    .map(|v| ("protocolSupportEnumeration", v)),
+            )
+            .with_attributes(self.error_url.as_deref().map(|v| ("errorURL", v)))
+            .write_inner_content(|writer| {
+                if let Some(extensions) = &self.extensions {
+                    extensions.write_xml(writer)?;
+                }
 
-impl TryFrom<&IdpSsoDescriptor> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+                for descriptor in &self.key_descriptors {
+                    descriptor.write_xml(writer)?;
+                }
 
-    fn try_from(value: &IdpSsoDescriptor) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(NAME);
+                if let Some(organization) = &self.organization {
+                    organization.write_xml(writer)?;
+                }
 
-        if let Some(id) = &value.id {
-            root.push_attribute(("ID", id.as_ref()));
-        }
+                for contact in &self.contact_people {
+                    contact.write_xml(writer)?;
+                }
 
-        if let Some(valid_until) = &value.valid_until {
-            root.push_attribute((
-                "validUntil",
-                valid_until
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-                    .as_ref(),
-            ));
-        }
+                for service in &self.artifact_resolution_service {
+                    service.write_xml(writer, "md:ArtifactResolutionService")?;
+                }
 
-        if let Some(cache_duration) = &value.cache_duration {
-            root.push_attribute(("cacheDuration", cache_duration.to_string().as_ref()));
-        }
+                for service in &self.single_logout_services {
+                    service.write_xml(writer, "md:SingleLogoutService")?;
+                }
 
-        if let Some(protocol_support_enumeration) = &value.protocol_support_enumeration {
-            root.push_attribute((
-                "protocolSupportEnumeration",
-                protocol_support_enumeration.as_ref(),
-            ));
-        }
+                for service in &self.single_sign_on_services {
+                    service.write_xml(writer, "md:SingleSignOnService")?;
+                }
 
-        if let Some(error_url) = &value.error_url {
-            root.push_attribute(("errorURL", error_url.as_ref()));
-        }
+                for service in &self.manage_name_id_services {
+                    service.write_xml(writer, "md:ManageNameIDService")?;
+                }
 
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(extensions) = &value.extensions {
-            let event: Event<'_> = extensions.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        for descriptor in &value.key_descriptors {
-            let event: Event<'_> = descriptor.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(organization) = &value.organization {
-            let event: Event<'_> = organization.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        for contact in &value.contact_people {
-            let event: Event<'_> = contact.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        for service in &value.artifact_resolution_service {
-            writer.write_event(service.to_xml("md:ArtifactResolutionService")?)?;
-        }
-
-        for service in &value.single_logout_services {
-            writer.write_event(service.to_xml("md:SingleLogoutService")?)?;
-        }
-
-        for service in &value.single_sign_on_services {
-            writer.write_event(service.to_xml("md:SingleSignOnService")?)?;
-        }
-
-        for service in &value.manage_name_id_services {
-            writer.write_event(service.to_xml("md:ManageNameIDService")?)?;
-        }
-
-        for format in &value.name_id_formats {
-            write_plain_element(&mut writer, "md:NameIDFormat", format.as_ref())?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                for format in &self.name_id_formats {
+                    writer
+                        .create_element("md:NameIDFormat")
+                        .write_text_content(BytesText::new(format))?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 

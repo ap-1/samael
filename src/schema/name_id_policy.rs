@@ -1,7 +1,7 @@
-use quick_xml::events::{BytesStart, BytesText, Event};
+use crate::traits::ToXml;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 const NAME: &str = "saml2p:NameIDPolicy";
 
@@ -15,33 +15,20 @@ pub struct NameIdPolicy {
     pub allow_create: Option<bool>,
 }
 
-impl TryFrom<NameIdPolicy> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for NameIdPolicy {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let allow_create = self.allow_create.map(|v| v.to_string());
 
-    fn try_from(value: NameIdPolicy) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&NameIdPolicy> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &NameIdPolicy) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(NAME);
-        if let Some(format) = &value.format {
-            root.push_attribute(("Format", format.as_ref()));
-        }
-        if let Some(sp_name_qualifier) = &value.sp_name_qualifier {
-            root.push_attribute(("SPNameQualifier", sp_name_qualifier.as_ref()));
-        }
-        if let Some(allow_create) = &value.allow_create {
-            root.push_attribute(("AllowCreate", allow_create.to_string().as_ref()));
-        }
-        writer.write_event(Event::Empty(root))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        writer
+            .create_element(NAME)
+            .with_attributes(self.format.as_deref().map(|v| ("Format", v)))
+            .with_attributes(
+                self.sp_name_qualifier
+                    .as_deref()
+                    .map(|v| ("SPNameQualifier", v)),
+            )
+            .with_attributes(allow_create.as_deref().map(|v| ("AllowCreate", v)))
+            .write_empty()?;
+        Ok(())
     }
 }

@@ -1,43 +1,26 @@
-use quick_xml::{events::Event, Writer};
-use std::{fmt::Debug, io::Cursor, str::Utf8Error};
+use quick_xml::events::{BytesDecl, Event};
+use quick_xml::Writer;
+use std::io::{self, Write};
 
-pub trait ToXml<'a> {
-    type Error;
-
-    /// Serialize the data structure as a String of XML.
-    fn to_string(&'a self) -> Result<String, Self::Error>;
-
-    /// Serialize the data structure as an XML byte vector.
-    fn to_vec(&'a self) -> Result<Vec<u8>, Self::Error>;
+pub trait ToXml {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()>;
 
     /// Serialize the data structure as XML into the I/O stream.
-    fn to_writer(&'a self, writer: impl std::io::Write) -> Result<(), Self::Error>;
-}
-
-impl<'a, FromType> ToXml<'a> for FromType
-where
-    &'a FromType: TryInto<Event<'a>> + 'a,
-    <&'a FromType as TryInto<Event<'a>>>::Error:
-        Debug + From<quick_xml::Error> + From<std::io::Error> + From<Utf8Error>,
-{
-    type Error = <&'a FromType as TryInto<Event<'a>>>::Error;
-
-    fn to_string(&'a self) -> Result<String, Self::Error> {
-        let v = self.to_vec()?;
-        let output = std::str::from_utf8(v.as_slice())?.to_string();
-        Ok(output)
+    fn to_writer(&self, writer: impl Write) -> io::Result<()> {
+        let mut writer = Writer::new(writer);
+        writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
+        self.write_xml(&mut writer)
     }
 
-    fn to_vec(&'a self) -> Result<Vec<u8>, Self::Error> {
-        let mut v = Vec::new();
-        self.to_writer(Cursor::new(&mut v))?;
-        Ok(v)
+    /// Serialize the data structure as an XML byte vector.
+    fn to_vec(&self) -> io::Result<Vec<u8>> {
+        let mut buf = Vec::new();
+        self.to_writer(&mut buf)?;
+        Ok(buf)
     }
 
-    fn to_writer(&'a self, writer: impl std::io::Write) -> Result<(), Self::Error> {
-        let mut xml_writer = Writer::new(writer);
-        let e: Event<'a> = self.try_into()?;
-        xml_writer.write_event(e)?;
-        Ok(())
+    /// Serialize the data structure as a String of XML.
+    fn to_string(&self) -> io::Result<String> {
+        String::from_utf8(self.to_vec()?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 }

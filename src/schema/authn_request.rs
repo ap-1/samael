@@ -3,11 +3,11 @@ use crate::crypto::CertificateDer;
 use crate::crypto::{Crypto, CryptoProvider};
 use crate::schema::{Conditions, Issuer, NameIdPolicy, RequestedAuthnContext, Subject};
 use crate::signature::Signature;
+use crate::traits::ToXml;
 use chrono::prelude::*;
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -129,109 +129,77 @@ impl AuthnRequest {
         &self,
         private_key_der: &[u8],
     ) -> Result<String, Box<dyn std::error::Error>> {
-        use crate::traits::ToXml;
-
         Crypto::sign_xml(self.to_string()?, private_key_der)
             .map_err(|crypto_error| Box::new(crypto_error) as Box<dyn std::error::Error>)
     }
 }
 
-impl TryFrom<AuthnRequest> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for AuthnRequest {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let issue_instant = self
+            .issue_instant
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        let force_authn = self.force_authn.map(|v| v.to_string());
+        let is_passive = self.is_passive.map(|v| v.to_string());
+        let assertion_consumer_service_index =
+            self.assertion_consumer_service_index.map(|v| v.to_string());
+        let attribute_consuming_service_index = self
+            .attribute_consuming_service_index
+            .map(|v| v.to_string());
 
-    fn try_from(value: AuthnRequest) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&AuthnRequest> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AuthnRequest) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-
-        let mut root = BytesStart::new(NAME);
-        root.push_attribute(SCHEMA);
-        root.push_attribute(("ID", value.id.as_ref()));
-        root.push_attribute(("Version", value.version.as_ref()));
-        root.push_attribute((
-            "IssueInstant",
-            value
-                .issue_instant
-                .to_rfc3339_opts(SecondsFormat::Millis, true)
-                .as_ref(),
-        ));
-
-        if let Some(destination) = &value.destination {
-            root.push_attribute(("Destination", destination.as_ref()));
-        }
-        if let Some(consent) = &value.consent {
-            root.push_attribute(("Consent", consent.as_ref()));
-        }
-        if let Some(force_authn) = &value.force_authn {
-            root.push_attribute(("ForceAuthn", force_authn.to_string().as_ref()));
-        }
-        if let Some(is_passive) = &value.is_passive {
-            root.push_attribute(("IsPassive", is_passive.to_string().as_ref()));
-        }
-        if let Some(protocol_binding) = &value.protocol_binding {
-            root.push_attribute(("ProtocolBinding", protocol_binding.as_ref()));
-        }
-        if let Some(assertion_consumer_service_index) = &value.assertion_consumer_service_index {
-            root.push_attribute((
-                "AssertionConsumerServiceIndex",
-                assertion_consumer_service_index.to_string().as_ref(),
-            ));
-        }
-        if let Some(assertion_consumer_service_url) = &value.assertion_consumer_service_url {
-            root.push_attribute((
-                "AssertionConsumerServiceURL",
-                assertion_consumer_service_url.as_ref(),
-            ));
-        }
-        if let Some(attribute_consuming_service_index) = &value.attribute_consuming_service_index {
-            root.push_attribute((
-                "AttributeConsumingServiceIndex",
-                attribute_consuming_service_index.to_string().as_ref(),
-            ));
-        }
-        if let Some(provider_name) = &value.provider_name {
-            root.push_attribute(("ProviderName", provider_name.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(issuer) = &value.issuer {
-            let event: Event<'_> = issuer.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(signature) = &value.signature {
-            let event: Event<'_> = signature.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(subject) = &value.subject {
-            let event: Event<'_> = subject.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(name_id_policy) = &value.name_id_policy {
-            let event: Event<'_> = name_id_policy.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(conditions) = &value.conditions {
-            let event: Event<'_> = conditions.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(requested_authn_context) = &value.requested_authn_context {
-            let event: Event<'_> = requested_authn_context.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        writer
+            .create_element(NAME)
+            .with_attribute(SCHEMA)
+            .with_attribute(("ID", self.id.as_str()))
+            .with_attribute(("Version", self.version.as_str()))
+            .with_attribute(("IssueInstant", issue_instant.as_str()))
+            .with_attributes(self.destination.as_deref().map(|v| ("Destination", v)))
+            .with_attributes(self.consent.as_deref().map(|v| ("Consent", v)))
+            .with_attributes(force_authn.as_deref().map(|v| ("ForceAuthn", v)))
+            .with_attributes(is_passive.as_deref().map(|v| ("IsPassive", v)))
+            .with_attributes(
+                self.protocol_binding
+                    .as_deref()
+                    .map(|v| ("ProtocolBinding", v)),
+            )
+            .with_attributes(
+                assertion_consumer_service_index
+                    .as_deref()
+                    .map(|v| ("AssertionConsumerServiceIndex", v)),
+            )
+            .with_attributes(
+                self.assertion_consumer_service_url
+                    .as_deref()
+                    .map(|v| ("AssertionConsumerServiceURL", v)),
+            )
+            .with_attributes(
+                attribute_consuming_service_index
+                    .as_deref()
+                    .map(|v| ("AttributeConsumingServiceIndex", v)),
+            )
+            .with_attributes(self.provider_name.as_deref().map(|v| ("ProviderName", v)))
+            .write_inner_content(|writer| {
+                if let Some(issuer) = &self.issuer {
+                    issuer.write_xml(writer)?;
+                }
+                if let Some(signature) = &self.signature {
+                    signature.write_xml(writer)?;
+                }
+                if let Some(subject) = &self.subject {
+                    subject.write_xml(writer)?;
+                }
+                if let Some(name_id_policy) = &self.name_id_policy {
+                    name_id_policy.write_xml(writer)?;
+                }
+                if let Some(conditions) = &self.conditions {
+                    conditions.write_xml(writer)?;
+                }
+                if let Some(requested_authn_context) = &self.requested_authn_context {
+                    requested_authn_context.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 

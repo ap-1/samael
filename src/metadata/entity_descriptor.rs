@@ -3,12 +3,12 @@ use crate::metadata::{
     Extensions, IdpSsoDescriptor, Organization, PdpDescriptors, RoleDescriptor, SpSsoDescriptor,
 };
 use crate::signature::Signature;
+use crate::traits::ToXml;
 use chrono::prelude::*;
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::Writer;
 use serde::Deserialize;
 use std::collections::VecDeque;
-use std::io::Cursor;
+use std::io::{self, Write};
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -43,31 +43,14 @@ impl FromStr for EntityDescriptorType {
     }
 }
 
-impl TryFrom<EntityDescriptorType> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: EntityDescriptorType) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&EntityDescriptorType> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &EntityDescriptorType) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-
-        let event: Event<'_> = match value {
-            EntityDescriptorType::EntitiesDescriptor(descriptor) => descriptor.try_into()?,
-            EntityDescriptorType::EntityDescriptor(descriptor) => descriptor.try_into()?,
+impl ToXml for EntityDescriptorType {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        match self {
+            EntityDescriptorType::EntitiesDescriptor(descriptor) => descriptor.write_xml(writer)?,
+            EntityDescriptorType::EntityDescriptor(descriptor) => descriptor.write_xml(writer)?,
         };
-        writer.write_event(event)?;
 
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        Ok(())
     }
 }
 
@@ -100,69 +83,36 @@ impl FromStr for EntitiesDescriptor {
     }
 }
 
-impl TryFrom<EntitiesDescriptor> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for EntitiesDescriptor {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let valid_until = self
+            .valid_until
+            .map(|valid_until| valid_until.to_rfc3339_opts(SecondsFormat::Secs, true));
 
-    fn try_from(value: EntitiesDescriptor) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&EntitiesDescriptor> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &EntitiesDescriptor) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-
-        let mut root = BytesStart::new(ENTITIES_DESCRIPTOR_NAME);
-        root.push_attribute(("xmlns:md", "urn:oasis:names:tc:SAML:2.0:metadata"));
-        root.push_attribute((
-            "xmlns:alg",
-            "urn:oasis:names:tc:SAML:2.0:metadata:algsupport",
-        ));
-        root.push_attribute(("xmlns:mdui", "urn:oasis:names:tc:SAML:metadata:ui"));
-        root.push_attribute(("xmlns:ds", "http://www.w3.org/2000/09/xmldsig#"));
-
-        if let Some(id) = &value.id {
-            root.push_attribute(("ID", id.as_ref()))
-        }
-
-        if let Some(name) = &value.name {
-            root.push_attribute(("Name", name.as_ref()))
-        }
-
-        if let Some(valid_until) = &value.valid_until {
-            root.push_attribute((
-                "validUntil",
-                valid_until
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-                    .as_ref(),
+        writer
+            .create_element(ENTITIES_DESCRIPTOR_NAME)
+            .with_attribute(("xmlns:md", "urn:oasis:names:tc:SAML:2.0:metadata"))
+            .with_attribute((
+                "xmlns:alg",
+                "urn:oasis:names:tc:SAML:2.0:metadata:algsupport",
             ))
-        }
+            .with_attribute(("xmlns:mdui", "urn:oasis:names:tc:SAML:metadata:ui"))
+            .with_attribute(("xmlns:ds", "http://www.w3.org/2000/09/xmldsig#"))
+            .with_attributes(self.id.as_deref().map(|v| ("ID", v)))
+            .with_attributes(self.name.as_deref().map(|v| ("Name", v)))
+            .with_attributes(valid_until.as_deref().map(|v| ("validUntil", v)))
+            .with_attributes(self.cache_duration.as_deref().map(|v| ("cacheDuration", v)))
+            .write_inner_content(|writer| {
+                if let Some(extensions) = &self.extensions {
+                    extensions.write_xml(writer)?;
+                }
 
-        if let Some(cache_duration) = &value.cache_duration {
-            root.push_attribute(("cacheDuration", cache_duration.as_ref()));
-        }
-
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(extensions) = &value.extensions {
-            let event: Event<'_> = extensions.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        for descriptor in &value.descriptors {
-            let event: Event<'_> = descriptor.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(ENTITIES_DESCRIPTOR_NAME)))?;
-
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                for descriptor in &self.descriptors {
+                    descriptor.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -209,77 +159,48 @@ impl FromStr for EntityDescriptor {
     }
 }
 
-impl TryFrom<EntityDescriptor> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for EntityDescriptor {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let valid_until = self
+            .valid_until
+            .map(|valid_until| valid_until.to_rfc3339_opts(SecondsFormat::Secs, true));
 
-    fn try_from(value: EntityDescriptor) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&EntityDescriptor> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &EntityDescriptor) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-
-        let mut root = BytesStart::new(ENTITY_DESCRIPTOR_NAME);
-        root.push_attribute(("xmlns:md", "urn:oasis:names:tc:SAML:2.0:metadata"));
-        root.push_attribute(("xmlns:saml", "urn:oasis:names:tc:SAML:2.0:assertion"));
-        root.push_attribute(("xmlns:mdrpi", "urn:oasis:names:tc:SAML:metadata:rpi"));
-        root.push_attribute(("xmlns:mdattr", "urn:oasis:names:tc:SAML:metadata:attribute"));
-        root.push_attribute(("xmlns:mdui", "urn:oasis:names:tc:SAML:metadata:ui"));
-        root.push_attribute(("xmlns:ds", "http://www.w3.org/2000/09/xmldsig#"));
-        root.push_attribute((
-            "xmlns:idpdisc",
-            "urn:oasis:names:tc:SAML:profiles:SSO:idp-discovery-protocol",
-        ));
-
-        if let Some(entity_id) = &value.entity_id {
-            root.push_attribute(("entityID", entity_id.as_ref()))
-        }
-        if let Some(valid_until) = &value.valid_until {
-            root.push_attribute((
-                "validUntil",
-                valid_until
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-                    .as_ref(),
+        writer
+            .create_element(ENTITY_DESCRIPTOR_NAME)
+            .with_attribute(("xmlns:md", "urn:oasis:names:tc:SAML:2.0:metadata"))
+            .with_attribute(("xmlns:saml", "urn:oasis:names:tc:SAML:2.0:assertion"))
+            .with_attribute(("xmlns:mdrpi", "urn:oasis:names:tc:SAML:metadata:rpi"))
+            .with_attribute(("xmlns:mdattr", "urn:oasis:names:tc:SAML:metadata:attribute"))
+            .with_attribute(("xmlns:mdui", "urn:oasis:names:tc:SAML:metadata:ui"))
+            .with_attribute(("xmlns:ds", "http://www.w3.org/2000/09/xmldsig#"))
+            .with_attribute((
+                "xmlns:idpdisc",
+                "urn:oasis:names:tc:SAML:profiles:SSO:idp-discovery-protocol",
             ))
-        }
-        if let Some(cache_duration) = &value.cache_duration {
-            root.push_attribute(("cacheDuration", cache_duration.as_ref()));
-        }
+            .with_attributes(self.entity_id.as_deref().map(|v| ("entityID", v)))
+            .with_attributes(valid_until.as_deref().map(|v| ("validUntil", v)))
+            .with_attributes(self.cache_duration.as_deref().map(|v| ("cacheDuration", v)))
+            .write_inner_content(|writer| {
+                for descriptor in self.sp_sso_descriptors.as_ref().unwrap_or(&vec![]) {
+                    descriptor.write_xml(writer)?;
+                }
 
-        writer.write_event(Event::Start(root))?;
-        for descriptor in value.sp_sso_descriptors.as_ref().unwrap_or(&vec![]) {
-            let event: Event<'_> = descriptor.try_into()?;
-            writer.write_event(event)?;
-        }
+                for descriptor in self.idp_sso_descriptors.as_ref().unwrap_or(&vec![]) {
+                    descriptor.write_xml(writer)?;
+                }
 
-        for descriptor in value.idp_sso_descriptors.as_ref().unwrap_or(&vec![]) {
-            let event: Event<'_> = descriptor.try_into()?;
-            writer.write_event(event)?;
-        }
+                if let Some(organization) = &self.organization {
+                    organization.write_xml(writer)?;
+                }
 
-        if let Some(organization) = &value.organization {
-            let event: Event<'_> = organization.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(contact_persons) = &value.contact_person {
-            for contact_person in contact_persons {
-                let event: Event<'_> = contact_person.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(ENTITY_DESCRIPTOR_NAME)))?;
-
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                if let Some(contact_persons) = &self.contact_person {
+                    for contact_person in contact_persons {
+                        contact_person.write_xml(writer)?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 

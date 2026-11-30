@@ -1,8 +1,9 @@
+use crate::traits::ToXml;
 use chrono::prelude::*;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesText;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 const NAME: &str = "saml2:Conditions";
 
@@ -20,52 +21,31 @@ pub struct Conditions {
     pub proxy_restriction: Option<ProxyRestriction>,
 }
 
-impl TryFrom<Conditions> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for Conditions {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let not_before = self
+            .not_before
+            .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true));
+        let not_on_or_after = self
+            .not_on_or_after
+            .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true));
 
-    fn try_from(value: Conditions) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Conditions> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Conditions) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(NAME);
-        if let Some(not_before) = &value.not_before {
-            root.push_attribute((
-                "NotBefore",
-                not_before
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-                    .as_ref(),
-            ));
-        }
-        if let Some(not_on_or_after) = &value.not_on_or_after {
-            root.push_attribute((
-                "NotOnOrAfter",
-                not_on_or_after
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-                    .as_ref(),
-            ));
-        }
-        writer.write_event(Event::Start(root))?;
-        if let Some(audience_restrictions) = &value.audience_restrictions {
-            for restriction in audience_restrictions {
-                let event: Event<'_> = restriction.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-        if let Some(proxy_restriction) = &value.proxy_restriction {
-            let event: Event<'_> = proxy_restriction.try_into()?;
-            writer.write_event(event)?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        writer
+            .create_element(NAME)
+            .with_attributes(not_before.as_deref().map(|v| ("NotBefore", v)))
+            .with_attributes(not_on_or_after.as_deref().map(|v| ("NotOnOrAfter", v)))
+            .write_inner_content(|writer| {
+                if let Some(audience_restrictions) = &self.audience_restrictions {
+                    for restriction in audience_restrictions {
+                        restriction.write_xml(writer)?;
+                    }
+                }
+                if let Some(proxy_restriction) = &self.proxy_restriction {
+                    proxy_restriction.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -78,31 +58,19 @@ pub struct AudienceRestriction {
     pub audience: Vec<String>,
 }
 
-impl TryFrom<AudienceRestriction> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: AudienceRestriction) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&AudienceRestriction> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AudienceRestriction) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let root = BytesStart::new(AUDIENCE_RESTRICTION_NAME);
-        writer.write_event(Event::Start(root))?;
-        for aud in &value.audience {
-            writer.write_event(Event::Start(BytesStart::new(AUDIENCE_NAME)))?;
-            writer.write_event(Event::Text(BytesText::from_escaped(aud)))?;
-            writer.write_event(Event::End(BytesEnd::new(AUDIENCE_NAME)))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(AUDIENCE_RESTRICTION_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for AudienceRestriction {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(AUDIENCE_RESTRICTION_NAME)
+            .write_inner_content(|writer| {
+                for aud in &self.audience {
+                    writer
+                        .create_element(AUDIENCE_NAME)
+                        .write_text_content(BytesText::new(aud))?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -119,35 +87,23 @@ pub struct ProxyRestriction {
     pub audiences: Option<Vec<String>>,
 }
 
-impl TryFrom<ProxyRestriction> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for ProxyRestriction {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let count = self.count.map(|c| c.to_string());
 
-    fn try_from(value: ProxyRestriction) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&ProxyRestriction> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &ProxyRestriction) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(PROXY_RESTRICTION_NAME);
-        if let Some(count) = &value.count {
-            root.push_attribute(("Count", count.to_string().as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-        if let Some(audiences) = &value.audiences {
-            for aud in audiences {
-                writer.write_event(Event::Start(BytesStart::new(AUDIENCE_NAME)))?;
-                writer.write_event(Event::Text(BytesText::from_escaped(aud)))?;
-                writer.write_event(Event::End(BytesEnd::new(AUDIENCE_NAME)))?;
-            }
-        }
-        writer.write_event(Event::End(BytesEnd::new(PROXY_RESTRICTION_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        writer
+            .create_element(PROXY_RESTRICTION_NAME)
+            .with_attributes(count.as_deref().map(|v| ("Count", v)))
+            .write_inner_content(|writer| {
+                if let Some(audiences) = &self.audiences {
+                    for aud in audiences {
+                        writer
+                            .create_element(AUDIENCE_NAME)
+                            .write_text_content(BytesText::new(aud))?;
+                    }
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }

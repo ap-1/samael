@@ -1,8 +1,9 @@
 use crate::metadata::{LocalizedName, LocalizedUri};
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use crate::traits::ToXml;
+use quick_xml::events::BytesText;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 const NAME: &str = "mdui:UIInfo";
 
@@ -16,7 +17,6 @@ pub struct UiInfo {
     pub privacy_statement_urls: Option<Vec<LocalizedUri>>,
 }
 
-// derived Vec fields would reject interleaved children
 impl<'de> serde::Deserialize<'de> for UiInfo {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -94,63 +94,47 @@ impl<'de> serde::Deserialize<'de> for UiInfo {
     }
 }
 
-impl TryFrom<UiInfo> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: UiInfo) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&UiInfo> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &UiInfo) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        writer.write_event(Event::Start(BytesStart::new(NAME)))?;
-
-        if let Some(display_names) = &value.display_names {
-            for name in display_names {
-                writer.write_event(name.to_xml("mdui:DisplayName")?)?;
+impl ToXml for UiInfo {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer.create_element(NAME).write_inner_content(|writer| {
+            if let Some(display_names) = &self.display_names {
+                for name in display_names {
+                    name.write_xml(writer, "mdui:DisplayName")?;
+                }
             }
-        }
 
-        if let Some(descriptions) = &value.descriptions {
-            for description in descriptions {
-                writer.write_event(description.to_xml("mdui:Description")?)?;
+            if let Some(descriptions) = &self.descriptions {
+                for description in descriptions {
+                    description.write_xml(writer, "mdui:Description")?;
+                }
             }
-        }
 
-        if let Some(keywords) = &value.keywords {
-            for keyword in keywords {
-                writer.write_event(keyword.to_xml("mdui:Keywords")?)?;
+            if let Some(keywords) = &self.keywords {
+                for keyword in keywords {
+                    keyword.write_xml(writer, "mdui:Keywords")?;
+                }
             }
-        }
 
-        if let Some(logos) = &value.logos {
-            for logo in logos {
-                let event: Event<'_> = logo.try_into()?;
-                writer.write_event(event)?;
+            if let Some(logos) = &self.logos {
+                for logo in logos {
+                    logo.write_xml(writer)?;
+                }
             }
-        }
 
-        if let Some(information_urls) = &value.information_urls {
-            for url in information_urls {
-                writer.write_event(url.to_xml("mdui:InformationURL")?)?;
+            if let Some(information_urls) = &self.information_urls {
+                for url in information_urls {
+                    url.write_xml(writer, "mdui:InformationURL")?;
+                }
             }
-        }
 
-        if let Some(privacy_statement_urls) = &value.privacy_statement_urls {
-            for url in privacy_statement_urls {
-                writer.write_event(url.to_xml("mdui:PrivacyStatementURL")?)?;
+            if let Some(privacy_statement_urls) = &self.privacy_statement_urls {
+                for url in privacy_statement_urls {
+                    url.write_xml(writer, "mdui:PrivacyStatementURL")?;
+                }
             }
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+            Ok(())
+        })?;
+        Ok(())
     }
 }
 
@@ -169,32 +153,18 @@ pub struct Logo {
     pub value: String,
 }
 
-impl TryFrom<Logo> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for Logo {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let height = self.height.to_string();
+        let width = self.width.to_string();
 
-    fn try_from(value: Logo) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Logo> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Logo) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(LOGO_NAME);
-        root.push_attribute(("height", value.height.to_string().as_ref()));
-        root.push_attribute(("width", value.width.to_string().as_ref()));
-        if let Some(lang) = &value.lang {
-            root.push_attribute(("xml:lang", lang.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-        writer.write_event(Event::Text(BytesText::new(&value.value)))?;
-        writer.write_event(Event::End(BytesEnd::new(LOGO_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        writer
+            .create_element(LOGO_NAME)
+            .with_attribute(("height", height.as_str()))
+            .with_attribute(("width", width.as_str()))
+            .with_attributes(self.lang.as_deref().map(|v| ("xml:lang", v)))
+            .write_text_content(BytesText::new(&self.value))?;
+        Ok(())
     }
 }
 

@@ -1,7 +1,6 @@
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 #[derive(Clone, Debug, Deserialize, Hash, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Endpoint {
@@ -14,20 +13,22 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    pub fn to_xml(&self, element_name: &str) -> Result<Event, Box<dyn std::error::Error>> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(element_name);
-        root.push_attribute(("Binding", self.binding.as_ref()));
-        root.push_attribute(("Location", self.location.as_ref()));
-        if let Some(response_location) = &self.response_location {
-            root.push_attribute(("ResponseLocation", response_location.as_ref()));
-        }
-        writer.write_event(Event::Start(root))?;
-        writer.write_event(Event::End(BytesEnd::new(element_name)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+    pub fn write_xml<W: Write>(
+        &self,
+        writer: &mut Writer<W>,
+        element_name: &str,
+    ) -> io::Result<()> {
+        writer
+            .create_element(element_name)
+            .with_attribute(("Binding", self.binding.as_str()))
+            .with_attribute(("Location", self.location.as_str()))
+            .with_attributes(
+                self.response_location
+                    .as_deref()
+                    .map(|location| ("ResponseLocation", location)),
+            )
+            .write_empty()?;
+        Ok(())
     }
 }
 
@@ -46,24 +47,30 @@ pub struct IndexedEndpoint {
 }
 
 impl IndexedEndpoint {
-    pub fn to_xml(&self, element_name: &str) -> Result<Event, Box<dyn std::error::Error>> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(element_name);
-        root.push_attribute(("Binding", self.binding.as_ref()));
-        root.push_attribute(("Location", self.location.as_ref()));
-        root.push_attribute(("index", self.index.to_string().as_ref()));
-        if let Some(response_location) = &self.response_location {
-            root.push_attribute(("ResponseLocation", response_location.as_ref()));
-        }
-        if let Some(is_default) = &self.is_default {
-            root.push_attribute(("isDefault", is_default.to_string().as_ref()));
-        }
+    pub fn write_xml<W: Write>(
+        &self,
+        writer: &mut Writer<W>,
+        element_name: &str,
+    ) -> io::Result<()> {
+        let index = self.index.to_string();
+        let is_default = self.is_default.map(|is_default| is_default.to_string());
 
-        writer.write_event(Event::Start(root))?;
-        writer.write_event(Event::End(BytesEnd::new(element_name)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        writer
+            .create_element(element_name)
+            .with_attribute(("Binding", self.binding.as_str()))
+            .with_attribute(("Location", self.location.as_str()))
+            .with_attribute(("index", index.as_str()))
+            .with_attributes(
+                self.response_location
+                    .as_deref()
+                    .map(|location| ("ResponseLocation", location)),
+            )
+            .with_attributes(
+                is_default
+                    .as_deref()
+                    .map(|is_default| ("isDefault", is_default)),
+            )
+            .write_empty()?;
+        Ok(())
     }
 }

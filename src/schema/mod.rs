@@ -18,13 +18,14 @@ pub use subject::*;
 
 use crate::attribute::Attribute;
 use crate::signature::Signature;
+use crate::traits::ToXml;
 use chrono::prelude::*;
 use serde::Deserialize;
 
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesText;
 use quick_xml::Writer;
 
-use std::io::Cursor;
+use std::io::{self, Write};
 use std::str::FromStr;
 
 use thiserror::Error;
@@ -48,28 +49,14 @@ impl NameID {
     }
 }
 
-impl TryFrom<&NameID> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &NameID) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(NameID::name());
-
-        for attr in NameID::schema() {
-            root.push_attribute((attr.0, attr.1));
-        }
-
-        if let Some(format) = &value.format {
-            root.push_attribute(("Format", format.as_ref()));
-        }
-
-        writer.write_event(Event::Start(root))?;
-        writer.write_event(Event::Text(BytesText::from_escaped(value.value.as_str())))?;
-        writer.write_event(Event::End(BytesEnd::new(NameID::name())))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for NameID {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(NameID::name())
+            .with_attributes(NameID::schema().iter().copied())
+            .with_attributes(self.format.as_deref().map(|format| ("Format", format)))
+            .write_text_content(BytesText::new(&self.value))?;
+        Ok(())
     }
 }
 
@@ -114,67 +101,38 @@ const LOGOUT_REQUEST_NAME: &str = "saml2p:LogoutRequest";
 const SESSION_INDEX_NAME: &str = "saml2p:SessionIndex";
 const PROTOCOL_SCHEMA: (&str, &str) = ("xmlns:saml2p", "urn:oasis:names:tc:SAML:2.0:protocol");
 
-impl TryFrom<LogoutRequest> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for LogoutRequest {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let issue_instant = self
+            .issue_instant
+            .map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true));
 
-    fn try_from(value: LogoutRequest) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
+        writer
+            .create_element(LOGOUT_REQUEST_NAME)
+            .with_attribute(PROTOCOL_SCHEMA)
+            .with_attributes(self.id.as_deref().map(|id| ("ID", id)))
+            .with_attributes(self.version.as_deref().map(|v| ("Version", v)))
+            .with_attributes(issue_instant.as_deref().map(|v| ("IssueInstant", v)))
+            .with_attributes(self.destination.as_deref().map(|v| ("Destination", v)))
+            .write_inner_content(|writer| {
+                if let Some(issuer) = &self.issuer {
+                    issuer.write_xml(writer)?;
+                }
+                if let Some(signature) = &self.signature {
+                    signature.write_xml(writer)?;
+                }
 
-impl TryFrom<&LogoutRequest> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &LogoutRequest) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-
-        let mut root = BytesStart::new(LOGOUT_REQUEST_NAME);
-        root.push_attribute(PROTOCOL_SCHEMA);
-        if let Some(id) = &value.id {
-            root.push_attribute(("ID", id.as_ref()));
-        }
-        if let Some(version) = &value.version {
-            root.push_attribute(("Version", version.as_ref()));
-        }
-        if let Some(issue_instant) = &value.issue_instant {
-            root.push_attribute((
-                "IssueInstant",
-                issue_instant
-                    .to_rfc3339_opts(SecondsFormat::Millis, true)
-                    .as_ref(),
-            ));
-        }
-        if let Some(destination) = &value.destination {
-            root.push_attribute(("Destination", destination.as_ref()));
-        }
-
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(issuer) = &value.issuer {
-            let event: Event<'_> = issuer.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(signature) = &value.signature {
-            let event: Event<'_> = signature.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(session) = &value.session_index {
-            writer.write_event(Event::Start(BytesStart::new(SESSION_INDEX_NAME)))?;
-            writer.write_event(Event::Text(BytesText::new(session)))?;
-            writer.write_event(Event::End(BytesEnd::new(SESSION_INDEX_NAME)))?;
-        }
-        if let Some(name_id) = &value.name_id {
-            let event: Event<'_> = name_id.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(LOGOUT_REQUEST_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                if let Some(session) = &self.session_index {
+                    writer
+                        .create_element(SESSION_INDEX_NAME)
+                        .write_text_content(BytesText::new(session))?;
+                }
+                if let Some(name_id) = &self.name_id {
+                    name_id.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -221,74 +179,49 @@ impl FromStr for Assertion {
     }
 }
 
-impl TryFrom<Assertion> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for Assertion {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let issue_instant = self
+            .issue_instant
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
 
-    fn try_from(value: Assertion) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
+        writer
+            .create_element(Assertion::name())
+            .with_attributes(Assertion::schema().iter().copied())
+            .with_attribute(("ID", self.id.as_str()))
+            .with_attribute(("Version", self.version.as_str()))
+            .with_attribute(("IssueInstant", issue_instant.as_str()))
+            .write_inner_content(|writer| {
+                self.issuer.write_xml(writer)?;
 
-impl TryFrom<&Assertion> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+                if let Some(signature) = &self.signature {
+                    signature.write_xml(writer)?;
+                }
 
-    fn try_from(value: &Assertion) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(Assertion::name());
+                if let Some(subject) = &self.subject {
+                    subject.write_xml(writer)?;
+                }
 
-        for attr in Assertion::schema() {
-            root.push_attribute((attr.0, attr.1));
-        }
+                if let Some(conditions) = &self.conditions {
+                    conditions.write_xml(writer)?;
+                }
 
-        root.push_attribute(("ID", value.id.as_ref()));
-        root.push_attribute(("Version", value.version.as_ref()));
-        root.push_attribute((
-            "IssueInstant",
-            value
-                .issue_instant
-                .to_rfc3339_opts(SecondsFormat::Millis, true)
-                .as_ref(),
-        ));
+                if let Some(statements) = &self.authn_statements {
+                    for statement in statements {
+                        statement.write_xml(writer)?;
+                    }
+                }
 
-        writer.write_event(Event::Start(root))?;
-        let event: Event<'_> = (&value.issuer).try_into()?;
-        writer.write_event(event)?;
+                if let Some(statements) = &self.attribute_statements {
+                    for statement in statements {
+                        statement.write_xml(writer)?;
+                    }
+                }
 
-        if let Some(signature) = &value.signature {
-            let event: Event<'_> = signature.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(subject) = &value.subject {
-            let event: Event<'_> = subject.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(conditions) = &value.conditions {
-            let event: Event<'_> = conditions.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(statements) = &value.authn_statements {
-            for statement in statements {
-                let event: Event<'_> = statement.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-
-        if let Some(statements) = &value.attribute_statements {
-            for statement in statements {
-                let event: Event<'_> = statement.try_into()?;
-                writer.write_event(event)?;
-            }
-        }
-
-        //TODO: attributeStatement
-        writer.write_event(Event::End(BytesEnd::new(Assertion::name())))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                //TODO: attributeStatement
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -308,37 +241,18 @@ impl AttributeStatement {
     }
 }
 
-impl TryFrom<AttributeStatement> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: AttributeStatement) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&AttributeStatement> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AttributeStatement) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(AttributeStatement::name());
-
-        for attr in AttributeStatement::schema() {
-            root.push_attribute((attr.0, attr.1));
-        }
-
-        writer.write_event(Event::Start(root))?;
-
-        for attr in &value.attributes {
-            let event: Event<'_> = attr.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(AttributeStatement::name())))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for AttributeStatement {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(AttributeStatement::name())
+            .with_attributes(AttributeStatement::schema().iter().copied())
+            .write_inner_content(|writer| {
+                for attr in &self.attributes {
+                    attr.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -362,57 +276,33 @@ impl AuthnStatement {
     }
 }
 
-impl TryFrom<AuthnStatement> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: AuthnStatement) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&AuthnStatement> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AuthnStatement) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(AuthnStatement::name());
-
-        if let Some(session) = &value.session_index {
-            root.push_attribute(("SessionIndex", session.as_ref()));
-        }
-
-        if let Some(instant) = &value.authn_instant {
-            root.push_attribute((
-                "AuthnInstant",
-                instant
-                    .to_rfc3339_opts(SecondsFormat::Millis, true)
-                    .as_ref(),
-            ));
-        }
-
-        if let Some(not_after) = &value.session_not_on_or_after {
-            root.push_attribute((
-                "SessionNotOnOrAfter",
-                not_after
-                    .to_rfc3339_opts(SecondsFormat::Millis, true)
-                    .as_ref(),
-            ));
-        }
+impl ToXml for AuthnStatement {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let authn_instant = self
+            .authn_instant
+            .map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true));
+        let session_not_on_or_after = self
+            .session_not_on_or_after
+            .map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true));
 
         //TODO subject locality
 
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(context) = &value.authn_context {
-            let event: Event<'_> = context.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(AuthnStatement::name())))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        writer
+            .create_element(AuthnStatement::name())
+            .with_attributes(self.session_index.as_deref().map(|v| ("SessionIndex", v)))
+            .with_attributes(authn_instant.as_deref().map(|v| ("AuthnInstant", v)))
+            .with_attributes(
+                session_not_on_or_after
+                    .as_deref()
+                    .map(|v| ("SessionNotOnOrAfter", v)),
+            )
+            .write_inner_content(|writer| {
+                if let Some(context) = &self.authn_context {
+                    context.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -436,33 +326,14 @@ impl AuthnContext {
     }
 }
 
-impl TryFrom<AuthnContext> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: AuthnContext) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&AuthnContext> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AuthnContext) -> Result<Self, Self::Error> {
-        if let Some(value) = &value.value {
-            let mut write_buf = Vec::new();
-            let mut writer = Writer::new(Cursor::new(&mut write_buf));
-            let root = BytesStart::new(AuthnContext::name());
-
-            writer.write_event(Event::Start(root))?;
-            let event: Event<'_> = value.try_into()?;
-            writer.write_event(event)?;
-            writer.write_event(Event::End(BytesEnd::new(AuthnContext::name())))?;
-            Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-                write_buf,
-            )?)))
-        } else {
-            Ok(Event::Text(BytesText::from_escaped(String::new())))
+impl ToXml for AuthnContext {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        if let Some(value) = &self.value {
+            writer
+                .create_element(AuthnContext::name())
+                .write_inner_content(|writer| value.write_xml(writer))?;
         }
+        Ok(())
     }
 }
 
@@ -478,32 +349,14 @@ impl AuthnContextClassRef {
     }
 }
 
-impl TryFrom<AuthnContextClassRef> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: AuthnContextClassRef) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&AuthnContextClassRef> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AuthnContextClassRef) -> Result<Self, Self::Error> {
-        if let Some(value) = &value.value {
-            let mut write_buf = Vec::new();
-            let mut writer = Writer::new(Cursor::new(&mut write_buf));
-            let root = BytesStart::new(AuthnContextClassRef::name());
-
-            writer.write_event(Event::Start(root))?;
-            writer.write_event(Event::Text(BytesText::from_escaped(value)))?;
-            writer.write_event(Event::End(BytesEnd::new(AuthnContextClassRef::name())))?;
-            Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-                write_buf,
-            )?)))
-        } else {
-            Ok(Event::Text(BytesText::from_escaped(String::new())))
+impl ToXml for AuthnContextClassRef {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        if let Some(value) = &self.value {
+            writer
+                .create_element(AuthnContextClassRef::name())
+                .write_text_content(BytesText::new(value))?;
         }
+        Ok(())
     }
 }
 
@@ -519,32 +372,14 @@ impl AuthnContextDeclRef {
     }
 }
 
-impl TryFrom<AuthnContextDeclRef> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: AuthnContextDeclRef) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&AuthnContextDeclRef> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AuthnContextDeclRef) -> Result<Self, Self::Error> {
-        if let Some(value) = &value.value {
-            let mut write_buf = Vec::new();
-            let mut writer = Writer::new(Cursor::new(&mut write_buf));
-            let root = BytesStart::new(AuthnContextDeclRef::name());
-
-            writer.write_event(Event::Start(root))?;
-            writer.write_event(Event::Text(BytesText::from_escaped(value)))?;
-            writer.write_event(Event::End(BytesEnd::new(AuthnContextDeclRef::name())))?;
-            Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-                write_buf,
-            )?)))
-        } else {
-            Ok(Event::Text(BytesText::from_escaped(String::new())))
+impl ToXml for AuthnContextDeclRef {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        if let Some(value) = &self.value {
+            writer
+                .create_element(AuthnContextDeclRef::name())
+                .write_text_content(BytesText::new(value))?;
         }
+        Ok(())
     }
 }
 
@@ -564,33 +399,18 @@ impl Status {
     }
 }
 
-impl TryFrom<Status> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: Status) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Status> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Status) -> Result<Self, Self::Error> {
-        let mut write_buf: Vec<u8> = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let root = BytesStart::new(Status::name());
-
-        writer.write_event(Event::Start(root))?;
-        let event: Event<'_> = (&value.status_code).try_into()?;
-        writer.write_event(event)?;
-        if let Some(status_message) = value.status_message.as_ref() {
-            let event: Event<'_> = status_message.try_into()?;
-            writer.write_event(event)?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(Status::name())))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for Status {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(Status::name())
+            .write_inner_content(|writer| {
+                self.status_code.write_xml(writer)?;
+                if let Some(status_message) = self.status_message.as_ref() {
+                    status_message.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
@@ -606,30 +426,13 @@ impl StatusCode {
     }
 }
 
-impl TryFrom<StatusCode> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: StatusCode) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&StatusCode> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &StatusCode) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(StatusCode::name());
-
-        if let Some(value) = &value.value {
-            root.push_attribute(("Value", value.as_ref()));
-        }
-
-        writer.write_event(Event::Empty(root))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for StatusCode {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(StatusCode::name())
+            .with_attributes(self.value.as_deref().map(|value| ("Value", value)))
+            .write_empty()?;
+        Ok(())
     }
 }
 
@@ -645,22 +448,14 @@ impl StatusMessage {
     }
 }
 
-impl TryFrom<&StatusMessage> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &StatusMessage) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-
-        writer.write_event(Event::Start(BytesStart::new(StatusMessage::name())))?;
-        if let Some(content) = &value.value {
-            writer.write_event(Event::Text(BytesText::from_escaped(content)))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new(StatusMessage::name())))?;
-
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for StatusMessage {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let element = writer.create_element(StatusMessage::name());
+        match &self.value {
+            Some(content) => element.write_text_content(BytesText::new(content))?,
+            None => element.write_inner_content(|_| Ok(()))?,
+        };
+        Ok(())
     }
 }
 
@@ -711,68 +506,35 @@ impl FromStr for LogoutResponse {
 
 const LOGOUT_RESPONSE_NAME: &str = "saml2p:LogoutResponse";
 
-impl TryFrom<LogoutResponse> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+impl ToXml for LogoutResponse {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        let issue_instant = self
+            .issue_instant
+            .map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true));
 
-    fn try_from(value: LogoutResponse) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
+        writer
+            .create_element(LOGOUT_RESPONSE_NAME)
+            .with_attribute(PROTOCOL_SCHEMA)
+            .with_attributes(self.id.as_deref().map(|id| ("ID", id)))
+            .with_attributes(self.in_response_to.as_deref().map(|v| ("InResponseTo", v)))
+            .with_attributes(self.version.as_deref().map(|v| ("Version", v)))
+            .with_attributes(issue_instant.as_deref().map(|v| ("IssueInstant", v)))
+            .with_attributes(self.destination.as_deref().map(|v| ("Destination", v)))
+            .with_attributes(self.consent.as_deref().map(|v| ("Consent", v)))
+            .write_inner_content(|writer| {
+                if let Some(issuer) = &self.issuer {
+                    issuer.write_xml(writer)?;
+                }
+                if let Some(signature) = &self.signature {
+                    signature.write_xml(writer)?;
+                }
 
-impl TryFrom<&LogoutResponse> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &LogoutResponse) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-
-        let mut root = BytesStart::new(LOGOUT_RESPONSE_NAME);
-        root.push_attribute(PROTOCOL_SCHEMA);
-        if let Some(id) = &value.id {
-            root.push_attribute(("ID", id.as_ref()));
-        }
-        if let Some(resp_to) = &value.in_response_to {
-            root.push_attribute(("InResponseTo", resp_to.as_ref()));
-        }
-        if let Some(version) = &value.version {
-            root.push_attribute(("Version", version.as_ref()));
-        }
-        if let Some(issue_instant) = &value.issue_instant {
-            root.push_attribute((
-                "IssueInstant",
-                issue_instant
-                    .to_rfc3339_opts(SecondsFormat::Millis, true)
-                    .as_ref(),
-            ));
-        }
-        if let Some(destination) = &value.destination {
-            root.push_attribute(("Destination", destination.as_ref()));
-        }
-        if let Some(consent) = &value.consent {
-            root.push_attribute(("Consent", consent.as_ref()));
-        }
-
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(issuer) = &value.issuer {
-            let event: Event<'_> = issuer.try_into()?;
-            writer.write_event(event)?;
-        }
-        if let Some(signature) = &value.signature {
-            let event: Event<'_> = signature.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        if let Some(status) = &value.status {
-            let event: Event<'_> = status.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(LOGOUT_RESPONSE_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+                if let Some(status) = &self.status {
+                    status.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 

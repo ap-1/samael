@@ -1,8 +1,8 @@
 use crate::metadata::UiInfo;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use crate::traits::ToXml;
 use quick_xml::Writer;
 use serde::Deserialize;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 const NAME: &str = "md:Extensions";
 
@@ -12,31 +12,14 @@ pub struct Extensions {
     pub ui_info: Option<UiInfo>,
 }
 
-impl TryFrom<Extensions> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: Extensions) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&Extensions> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &Extensions) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-
-        // ExtensionsType requires at least one child
-        if let Some(ui_info) = &value.ui_info {
-            writer.write_event(Event::Start(BytesStart::new(NAME)))?;
-            let event: Event<'_> = ui_info.try_into()?;
-            writer.write_event(event)?;
-            writer.write_event(Event::End(BytesEnd::new(NAME)))?;
+impl ToXml for Extensions {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        if let Some(ui_info) = &self.ui_info {
+            writer
+                .create_element(NAME)
+                .write_inner_content(|writer| ui_info.write_xml(writer))?;
         }
 
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        Ok(())
     }
 }

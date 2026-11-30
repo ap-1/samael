@@ -1,8 +1,9 @@
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use crate::traits::ToXml;
+use quick_xml::events::BytesText;
 use quick_xml::Writer;
 use serde::Deserialize;
 use std::fmt::Debug;
-use std::io::Cursor;
+use std::io::{self, Write};
 
 const ATTRIBUTE_VALUE_NAME: &str = "saml2:AttributeValue";
 
@@ -24,40 +25,14 @@ impl AttributeValue {
     }
 }
 
-impl TryFrom<AttributeValue> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: AttributeValue) -> Result<Self, Self::Error> {
-        (&value).try_into()
-    }
-}
-
-impl TryFrom<&AttributeValue> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: &AttributeValue) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(ATTRIBUTE_VALUE_NAME);
-
-        for attr in AttributeValue::schema() {
-            root.push_attribute(attr);
-        }
-
-        if let Some(typ) = &value.attribute_type {
-            root.push_attribute(("xsi:type", typ.as_ref()));
-        }
-
-        writer.write_event(Event::Start(root))?;
-
-        if let Some(value) = &value.value {
-            writer.write_event(Event::Text(BytesText::from_escaped(value)))?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(ATTRIBUTE_VALUE_NAME)))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+impl ToXml for AttributeValue {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(ATTRIBUTE_VALUE_NAME)
+            .with_attributes(AttributeValue::schema())
+            .with_attributes(self.attribute_type.as_deref().map(|typ| ("xsi:type", typ)))
+            .write_text_content(BytesText::new(self.value.as_deref().unwrap_or_default()))?;
+        Ok(())
     }
 }
 
@@ -79,44 +54,49 @@ impl Attribute {
     }
 }
 
-impl TryFrom<Attribute> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
-
-    fn try_from(value: Attribute) -> Result<Self, Self::Error> {
-        (&value).try_into()
+impl ToXml for Attribute {
+    fn write_xml<W: Write>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+        writer
+            .create_element(Attribute::name())
+            .with_attributes(self.name.as_deref().map(|name| ("Name", name)))
+            .with_attributes(
+                self.name_format
+                    .as_deref()
+                    .map(|format| ("NameFormat", format)),
+            )
+            .with_attributes(
+                self.friendly_name
+                    .as_deref()
+                    .map(|name| ("FriendlyName", name)),
+            )
+            .write_inner_content(|writer| {
+                for val in &self.values {
+                    val.write_xml(writer)?;
+                }
+                Ok(())
+            })?;
+        Ok(())
     }
 }
 
-impl TryFrom<&Attribute> for Event<'_> {
-    type Error = Box<dyn std::error::Error>;
+#[cfg(test)]
+mod attribute_tests {
+    use super::*;
 
-    fn try_from(value: &Attribute) -> Result<Self, Self::Error> {
-        let mut write_buf = Vec::new();
-        let mut writer = Writer::new(Cursor::new(&mut write_buf));
-        let mut root = BytesStart::new(Attribute::name());
+    #[test]
+    fn test_attribute_value_with_markup() {
+        let attribute = Attribute {
+            friendly_name: None,
+            name: Some("urn:oid:2.16.840.1.113730.3.1.241".to_string()),
+            name_format: None,
+            values: vec![AttributeValue {
+                attribute_type: None,
+                value: Some("Bob</saml2:AttributeValue><saml2:AttributeValue>admin".to_string()),
+            }],
+        };
 
-        if let Some(name) = &value.name {
-            root.push_attribute(("Name", name.as_ref()));
-        }
-
-        if let Some(format) = &value.name_format {
-            root.push_attribute(("NameFormat", format.as_ref()));
-        }
-
-        if let Some(name) = &value.friendly_name {
-            root.push_attribute(("FriendlyName", name.as_ref()));
-        }
-
-        writer.write_event(Event::Start(root))?;
-
-        for val in &value.values {
-            let event: Event<'_> = val.try_into()?;
-            writer.write_event(event)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new(Attribute::name())))?;
-        Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
-            write_buf,
-        )?)))
+        let reparsed_attribute: Attribute =
+            quick_xml::de::from_str(&attribute.to_string().unwrap()).unwrap();
+        assert_eq!(reparsed_attribute, attribute);
     }
 }
