@@ -1,6 +1,6 @@
 use crate::metadata::{
     AffiliationDescriptor, AttributeAuthorityDescriptors, AuthnAuthorityDescriptors, ContactPerson,
-    IdpSsoDescriptor, Organization, PdpDescriptors, RoleDescriptor, SpSsoDescriptor,
+    Extensions, IdpSsoDescriptor, Organization, PdpDescriptors, RoleDescriptor, SpSsoDescriptor,
 };
 use crate::signature::Signature;
 use chrono::prelude::*;
@@ -86,6 +86,8 @@ pub struct EntitiesDescriptor {
     pub cache_duration: Option<String>,
     #[serde(rename = "Signature")]
     pub signature: Option<Signature>,
+    #[serde(rename = "Extensions")]
+    pub extensions: Option<Extensions>,
     #[serde(default, rename = "$value")]
     pub descriptors: Vec<EntityDescriptorType>,
 }
@@ -145,6 +147,12 @@ impl TryFrom<&EntitiesDescriptor> for Event<'_> {
         }
 
         writer.write_event(Event::Start(root))?;
+
+        if let Some(extensions) = &value.extensions {
+            let event: Event<'_> = extensions.try_into()?;
+            writer.write_event(event)?;
+        }
+
         for descriptor in &value.descriptors {
             let event: Event<'_> = descriptor.try_into()?;
             writer.write_event(event)?;
@@ -476,5 +484,27 @@ mod contact_person_ns_tests {
         let ed: EntityDescriptor = quick_xml::de::from_str(xml).unwrap();
         let contacts = ed.contact_person.expect("contact_person should be Some");
         assert_eq!(contacts.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod entities_descriptor_extensions_tests {
+    use super::*;
+
+    #[test]
+    fn deserialize_entities_descriptor_with_extensions() {
+        let xml = r#"<EntitiesDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata">
+  <Extensions xmlns:mdrpi="urn:oasis:names:tc:SAML:metadata:rpi">
+    <mdrpi:PublisherInfo publisher="https://example.org"/>
+  </Extensions>
+  <EntityDescriptor entityID="https://idp.example.org/idp">
+    <IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+      <SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.example.org/SSO"/>
+    </IDPSSODescriptor>
+  </EntityDescriptor>
+</EntitiesDescriptor>"#;
+
+        let entities_descriptor: EntitiesDescriptor = quick_xml::de::from_str(xml).unwrap();
+        assert_eq!(entities_descriptor.descriptors.len(), 1);
     }
 }

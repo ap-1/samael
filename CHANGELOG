@@ -3,6 +3,8 @@
 ### Unreleased
 
 - add `EncryptedAssertion` and ability to decrypt it
+- fix `EntitiesDescriptor` failing to parse aggregates with a top-level `<Extensions>` element
+- add `Extensions` to role descriptors, with `mdui:UIInfo` (`UiInfo`, `Logo`) for display names, descriptions, logos and URLs
 - fix `LocalizedName` and `LocalizedUri` writing their text unescaped
 
 ## 0.0.18

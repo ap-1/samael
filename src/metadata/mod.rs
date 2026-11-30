@@ -4,11 +4,13 @@ mod contact_person;
 mod encryption_method;
 mod endpoint;
 mod entity_descriptor;
+mod extensions;
 mod helpers;
 mod key_descriptor;
 mod localized;
 mod organization;
 mod sp_sso_descriptor;
+mod ui_info;
 
 pub use affiliation_descriptor::*;
 pub use attribute_consuming_service::{AttributeConsumingService, RequestedAttribute};
@@ -16,10 +18,12 @@ pub use contact_person::*;
 pub use encryption_method::EncryptionMethod;
 pub use endpoint::*;
 pub use entity_descriptor::{EntitiesDescriptor, EntityDescriptor, EntityDescriptorType};
+pub use extensions::Extensions;
 pub use key_descriptor::KeyDescriptor;
 pub use localized::*;
 pub use organization::Organization;
 pub use sp_sso_descriptor::SpSsoDescriptor;
+pub use ui_info::{Logo, UiInfo};
 pub mod de {
     pub use quick_xml::de::*;
 }
@@ -81,6 +85,8 @@ pub struct RoleDescriptor {
     pub error_url: Option<String>,
     #[serde(rename = "Signature")]
     pub signature: Option<Signature>,
+    #[serde(rename = "Extensions")]
+    pub extensions: Option<Extensions>,
     #[serde(rename = "KeyDescriptor", default)]
     pub key_descriptors: Vec<KeyDescriptor>,
     #[serde(rename = "Organization")]
@@ -103,6 +109,8 @@ pub struct SSODescriptor {
     pub error_url: Option<String>,
     #[serde(rename = "Signature")]
     pub signature: Option<Signature>,
+    #[serde(rename = "Extensions")]
+    pub extensions: Option<Extensions>,
     #[serde(rename = "KeyDescriptor", default)]
     pub key_descriptors: Vec<KeyDescriptor>,
     #[serde(rename = "Organization")]
@@ -133,6 +141,8 @@ pub struct IdpSsoDescriptor {
     #[serde(rename = "@errorURL")]
     pub error_url: Option<String>,
     pub signature: Option<String>,
+    #[serde(rename = "Extensions")]
+    pub extensions: Option<Extensions>,
     #[serde(rename = "KeyDescriptor", default)]
     pub key_descriptors: Vec<KeyDescriptor>,
     #[serde(rename = "Organization")]
@@ -210,6 +220,11 @@ impl TryFrom<&IdpSsoDescriptor> for Event<'_> {
 
         writer.write_event(Event::Start(root))?;
 
+        if let Some(extensions) = &value.extensions {
+            let event: Event<'_> = extensions.try_into()?;
+            writer.write_event(event)?;
+        }
+
         for descriptor in &value.key_descriptors {
             let event: Event<'_> = descriptor.try_into()?;
             writer.write_event(event)?;
@@ -266,6 +281,8 @@ pub struct AuthnAuthorityDescriptors {
     pub error_url: Option<String>,
     #[serde(rename = "Signature")]
     pub signature: Option<Signature>,
+    #[serde(rename = "Extensions")]
+    pub extensions: Option<Extensions>,
     #[serde(rename = "KeyDescriptor", default)]
     pub key_descriptors: Vec<KeyDescriptor>,
     #[serde(rename = "Organization")]
@@ -295,6 +312,8 @@ pub struct AttributeAuthorityDescriptors {
     pub error_url: Option<String>,
     #[serde(rename = "Signature")]
     pub signature: Option<Signature>,
+    #[serde(rename = "Extensions")]
+    pub extensions: Option<Extensions>,
     #[serde(rename = "KeyDescriptor", default)]
     pub key_descriptors: Vec<KeyDescriptor>,
     #[serde(rename = "Organization")]
@@ -328,6 +347,8 @@ pub struct PdpDescriptors {
     pub error_url: Option<String>,
     #[serde(rename = "Signature")]
     pub signature: Option<Signature>,
+    #[serde(rename = "Extensions")]
+    pub extensions: Option<Extensions>,
     #[serde(rename = "KeyDescriptor", default)]
     pub key_descriptors: Vec<KeyDescriptor>,
     #[serde(rename = "Organization")]
