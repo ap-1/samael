@@ -8,6 +8,8 @@
 [mit-badge]: https://img.shields.io/crates/l/samael
 [mit-url]: https://github.com/njaremko/samael/blob/master/LICENSE
 
+This is `samael-mdext`, which is [samael](https://github.com/njaremko/samael) with parsing for `md:Extensions` and `mdui:UIInfo` in metadata and escaping for all text written as XML. It will be retired once these changes are released in `samael`.
+
 This is a SAML2 library for rust.
 
 This is a work in progress. Pull Requests are welcome.
@@ -73,7 +75,7 @@ You'll need these dependencies for this example
 ```toml
 [dependencies]
 tokio = { version = "1.28.1", features = ["full"] }
-samael = { version = "0.0.20", features = ["xmlsec"] }
+samael = { package = "samael-mdext", version = "0.1.0", features = ["xmlsec"] }
 warp = "0.3.5"
 reqwest = "0.11.18"
 openssl = "0.10.52"

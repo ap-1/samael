@@ -1,17 +1,18 @@
 [package]
-name = "samael"
-version = "0.0.22"
+name = "samael-mdext"
+version = "0.1.0"
 authors = ["Nathan Jaremko <nathan@jaremko.ca>"]
 edition = "2021"
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/njaremko/samael"
-description = "A SAML2 library for Rust"
+repository = "https://github.com/ap-1/samael"
+description = "samael with unreleased fixes for SAML metadata extensions and XML escaping"
 keywords = ["saml", "saml2", "xml", "sso"]
 categories = ["authentication"]
 build = "bindings.rs"
 
 [lib]
+name = "samael"
 # Disabling doctests because they cause nix build check phase to fail
 doctest = false
 crate-type = ["staticlib", "rlib"]
