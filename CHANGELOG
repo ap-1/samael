@@ -9,6 +9,7 @@
 - fix text being written unescaped, which let attribute values inject XML into assertions
 - fix nested metadata repeating the XML declaration before every child
 - fix `SignatureMethod` writing its end tag twice when `HMACOutputLength` is set
+- add `shibmd:Scope` (`Scope`) to `Extensions`, with its `regexp` flag, for the domains an entity may assert in scoped attributes
 
 ## 0.0.18
 
