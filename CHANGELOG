@@ -3,6 +3,7 @@
 ### Unreleased
 
 - add `EncryptedAssertion` and ability to decrypt it
+- fix `LocalizedName` and `LocalizedUri` writing their text unescaped
 
 ## 0.0.18
 

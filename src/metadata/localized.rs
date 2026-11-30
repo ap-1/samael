@@ -21,7 +21,7 @@ impl LocalizedName {
             root.push_attribute(("xml:lang", x.as_ref()));
         }
         writer.write_event(Event::Start(root))?;
-        writer.write_event(Event::Text(BytesText::from_escaped(&self.value)))?;
+        writer.write_event(Event::Text(BytesText::new(&self.value)))?;
         writer.write_event(Event::End(BytesEnd::new(element_name)))?;
         Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
             write_buf,
@@ -47,10 +47,40 @@ impl LocalizedUri {
             root.push_attribute(("xml:lang", x.as_ref()));
         }
         writer.write_event(Event::Start(root))?;
-        writer.write_event(Event::Text(BytesText::from_escaped(&self.value)))?;
+        writer.write_event(Event::Text(BytesText::new(&self.value)))?;
         writer.write_event(Event::End(BytesEnd::new(element_name)))?;
         Ok(Event::Text(BytesText::from_escaped(String::from_utf8(
             write_buf,
         )?)))
+    }
+}
+
+#[cfg(test)]
+mod localized_tests {
+    use super::*;
+
+    #[test]
+    fn to_xml_escapes_value() {
+        let name = LocalizedName {
+            lang: Some("en".to_string()),
+            value: "Texas A&M <University>".to_string(),
+        };
+        let Event::Text(xml) = name.to_xml("md:OrganizationName").unwrap() else {
+            panic!("to_xml should return a text event");
+        };
+        let reparsed_name: LocalizedName =
+            quick_xml::de::from_str(std::str::from_utf8(&xml).unwrap()).unwrap();
+        assert_eq!(reparsed_name, name);
+
+        let uri = LocalizedUri {
+            lang: Some("en".to_string()),
+            value: "https://example.org/?a=1&b=2".to_string(),
+        };
+        let Event::Text(xml) = uri.to_xml("md:OrganizationURL").unwrap() else {
+            panic!("to_xml should return a text event");
+        };
+        let reparsed_uri: LocalizedUri =
+            quick_xml::de::from_str(std::str::from_utf8(&xml).unwrap()).unwrap();
+        assert_eq!(reparsed_uri, uri);
     }
 }
