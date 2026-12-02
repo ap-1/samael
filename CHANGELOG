@@ -10,6 +10,10 @@
 - fix nested metadata repeating the XML declaration before every child
 - fix `SignatureMethod` writing its end tag twice when `HMACOutputLength` is set
 - add `shibmd:Scope` (`Scope`) to `Extensions`, with its `regexp` flag, for the domains an entity may assert in scoped attributes
+- fix `AttributeValue` failing on a `NameID` child, as in `eduPersonTargetedID`
+- add `EncryptedAssertion::decrypt_to_string` to decrypt without parsing
+- rename `Error::FailedToDecryptAssertion` to `FailedToParseDecryptedAssertion`, with the parse error as its source
+- fix decryption panicking on plaintext with no `<` or `>`
 
 ## 0.0.18
 

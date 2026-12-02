@@ -39,6 +39,15 @@ impl EncryptedAssertion {
         &self,
         decryption_key: &<Crypto as CryptoProvider>::PrivateKey,
     ) -> Result<Assertion, Error> {
+        let assertion_string = self.decrypt_to_string(decryption_key)?;
+
+        quick_xml::de::from_str(&assertion_string).map_err(Error::FailedToParseDecryptedAssertion)
+    }
+
+    pub fn decrypt_to_string(
+        &self,
+        decryption_key: &<Crypto as CryptoProvider>::PrivateKey,
+    ) -> Result<String, Error> {
         let (ekey, method) = self
             .encrypted_key_info()
             .ok_or(Error::MissingEncryptedKeyInfo)?;
@@ -49,20 +58,22 @@ impl EncryptedAssertion {
             .ok_or(Error::MissingEncryptedValueInfo)?;
         let plaintext = Crypto::decrypt_assertion_value_info(evalue, method, &decrypted_key)?;
 
-        let assertion_string = match String::from_utf8(plaintext) {
-            Ok(s) => s,
+        match String::from_utf8(plaintext) {
+            Ok(s) => Ok(s),
             Err(e) => {
+                // drop CBC padding bytes that aren't UTF-8
                 let i = e.utf8_error().valid_up_to();
                 let mut plaintext = e.into_bytes();
                 plaintext.truncate(i);
+
                 let s =
                     String::from_utf8(plaintext).map_err(|_| Error::EncryptedAssertionInvalid)?;
-                let fi = s.find("<").unwrap();
-                let li = s.rfind(">").unwrap();
-                s[fi..li + 1].to_owned()
+                let fi = s.find('<').ok_or(Error::EncryptedAssertionInvalid)?;
+                let li = s.rfind('>').ok_or(Error::EncryptedAssertionInvalid)?;
+
+                Ok(s[fi..li + 1].to_owned())
             }
-        };
-        quick_xml::de::from_str(&assertion_string).map_err(|_e| Error::FailedToDecryptAssertion)
+        }
     }
 }
 

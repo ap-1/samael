@@ -1,7 +1,8 @@
+use crate::schema::NameID;
 use crate::traits::ToXml;
 use quick_xml::events::BytesText;
 use quick_xml::Writer;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use std::fmt::Debug;
 use std::io::{self, Write};
 
@@ -12,8 +13,27 @@ pub struct AttributeValue {
     #[serde(rename = "@xsi:type")]
     #[serde(alias = "@type")]
     pub attribute_type: Option<String>,
-    #[serde(rename = "$value")]
+    #[serde(rename = "$value", default, deserialize_with = "deserialize_value")]
     pub value: Option<String>,
+}
+
+#[derive(Deserialize)]
+enum ValueContent {
+    #[serde(rename = "$text")]
+    Text(String),
+    NameID(NameID),
+}
+
+fn deserialize_value<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let content = Option::<ValueContent>::deserialize(deserializer)?;
+
+    Ok(content.map(|content| match content {
+        ValueContent::Text(text) => text,
+        ValueContent::NameID(name_id) => name_id.value,
+    }))
 }
 
 impl AttributeValue {
@@ -98,5 +118,15 @@ mod attribute_tests {
         let reparsed_attribute: Attribute =
             quick_xml::de::from_str(&attribute.to_string().unwrap()).unwrap();
         assert_eq!(reparsed_attribute, attribute);
+    }
+
+    #[test]
+    fn test_attribute_value_name_id() {
+        let xml = r#"<saml2:Attribute xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" FriendlyName="eduPersonTargetedID" Name="urn:oid:1.3.6.1.4.1.5923.1.1.1.10" NameFormat="urn:oasis:names:tc:SAML:2.0:attrname-format:uri"><saml2:AttributeValue><saml2:NameID Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" NameQualifier="urn:mace:incommon:duke.edu" SPNameQualifier="https://sp.example.org">YmFzZTY0aWQ=</saml2:NameID></saml2:AttributeValue></saml2:Attribute>"#;
+
+        let attribute: Attribute = quick_xml::de::from_str(xml).unwrap();
+
+        assert_eq!(attribute.values.len(), 1);
+        assert_eq!(attribute.values[0].value.as_deref(), Some("YmFzZTY0aWQ="));
     }
 }

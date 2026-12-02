@@ -132,8 +132,8 @@ pub enum Error {
     EncryptedAssertionInvalid,
     #[error("Crypto provider error.")]
     CryptoProviderError(#[source] Box<dyn std::error::Error + Send + Sync>),
-    #[error("Failed to decrypt assertion")]
-    FailedToDecryptAssertion,
+    #[error("Failed to parse decrypted assertion")]
+    FailedToParseDecryptedAssertion(#[source] quick_xml::DeError),
     #[error("Tried to use an unsupported key format")]
     UnsupportedKey,
 
