@@ -341,38 +341,25 @@ impl ServiceProvider {
     }
 
     pub fn idp_signing_certs(&self) -> Result<Option<Vec<CertificateDer>>, Error> {
+        let key_descriptors = self
+            .idp_metadata
+            .idp_sso_descriptors
+            .iter()
+            .flatten()
+            .flat_map(|descriptor| &descriptor.key_descriptors);
+
         let mut result = vec![];
-        if let Some(idp_sso_descriptors) = &self.idp_metadata.idp_sso_descriptors {
-            for idp_sso_descriptor in idp_sso_descriptors {
-                for key_descriptor in &idp_sso_descriptor.key_descriptors {
-                    if key_descriptor
-                        .key_use
-                        .as_ref()
-                        .filter(|key_use| *key_use == "signing")
-                        .is_some()
-                    {
-                        result.append(&mut parse_certificates(key_descriptor)?);
-                    }
-                }
-            }
-            // No signing keys found, look for keys with no use specified
-            if result.is_empty() {
-                for idp_sso_descriptor in idp_sso_descriptors {
-                    for key_descriptor in &idp_sso_descriptor.key_descriptors {
-                        if key_descriptor.key_use.is_none()
-                            || key_descriptor.key_use == Some("".to_string())
-                        {
-                            result.append(&mut parse_certificates(key_descriptor)?);
-                        }
-                    }
-                }
+        for key_descriptor in key_descriptors {
+            // no use means signing and encryption
+            if matches!(
+                key_descriptor.key_use.as_deref(),
+                None | Some("") | Some("signing")
+            ) {
+                result.append(&mut parse_certificates(key_descriptor)?);
             }
         }
-        Ok(if result.is_empty() {
-            None
-        } else {
-            Some(result)
-        })
+
+        Ok((!result.is_empty()).then_some(result))
     }
 
     pub fn parse_base64_response(
