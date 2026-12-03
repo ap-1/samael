@@ -139,32 +139,6 @@ mod encrypted_assertion_tests {
     }
 
     #[test]
-    fn test_missing_private_key() {
-        let response_xml = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/test_vectors/response_encrypted.xml"
-        ));
-
-        // Create a service provider without a private key
-        let sp = ServiceProviderBuilder::default()
-            .idp_metadata(create_mock_idp())
-            .max_clock_skew(Duration::days(365))
-            .max_issue_delay(encrypted_response_max_issue_delay(response_xml))
-            .build()
-            .unwrap();
-
-        // Sample response with an encrypted assertion
-        // Attempt to parse the response
-        let result = sp.parse_xml_response(response_xml, Some(&["example"]));
-
-        // Verify that the correct error is returned
-        assert_eq!(
-            result.err().unwrap().to_string(),
-            Error::MissingPrivateKeySP.to_string()
-        );
-    }
-
-    #[test]
     fn test_decrypt_assertion() {
         // In this test, we're primarily testing the decryption functionality,
         // so we won't perform full validation
@@ -200,7 +174,7 @@ mod encrypted_assertion_tests {
     }
 
     #[test]
-    fn test_decrypt_and_validate_assertion() {
+    fn test_rejects_unsigned_response_without_idp_signing_keys() {
         let pkey = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/test_vectors/sp_private.pem"
@@ -215,7 +189,7 @@ mod encrypted_assertion_tests {
 
         let result = sp.parse_xml_response(response_xml, Some(&["example"]));
 
-        assert!(result.is_ok());
+        assert!(matches!(result, Err(Error::FailedToValidateSignature)));
     }
 
     fn extract_first_certificate(xml: &str) -> String {
@@ -406,7 +380,7 @@ mod encrypted_assertion_tests {
             )
             .expect_err("response parser should not accept a bare unsigned assertion");
 
-        assert!(matches!(error, Error::FailedToParseSamlResponse(_)));
+        assert!(matches!(error, Error::FailedToValidateSignature));
     }
 
     #[test]

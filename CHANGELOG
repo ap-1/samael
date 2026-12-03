@@ -15,6 +15,7 @@
 - rename `Error::FailedToDecryptAssertion` to `FailedToParseDecryptedAssertion`, with the parse error as its source
 - fix decryption panicking on plaintext with no `<` or `>`
 - fix IdP keys without `use` being ignored for signatures when another key is marked `signing`
+- fix responses being accepted without signature checks when the IdP's metadata has no signing key
 
 ## 0.0.18
 

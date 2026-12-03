@@ -401,23 +401,17 @@ impl ServiceProvider {
         possible_request_ids: Option<&[&str]>,
         reduce_mode: ReduceMode,
     ) -> Result<Assertion, Error> {
-        let (reduced_xml, reduced_from_verified_signature) =
-            if let Some(sign_certs) = self.idp_signing_certs()? {
-                let allowed_algorithms = self.allowed_signature_algorithms.as_deref();
+        let sign_certs = self
+            .idp_signing_certs()?
+            .ok_or(Error::FailedToValidateSignature)?;
 
-                (
-                    Crypto::reduce_xml_to_signed_with_allowed_algorithms(
-                        response_xml,
-                        &sign_certs,
-                        reduce_mode,
-                        allowed_algorithms,
-                    )
-                    .map_err(|_e| Error::FailedToValidateSignature)?,
-                    true,
-                )
-            } else {
-                (String::from(response_xml), false)
-            };
+        let reduced_xml = Crypto::reduce_xml_to_signed_with_allowed_algorithms(
+            response_xml,
+            &sign_certs,
+            reduce_mode,
+            self.allowed_signature_algorithms.as_deref(),
+        )
+        .map_err(|_e| Error::FailedToValidateSignature)?;
 
         match saml_root_element(&reduced_xml)
             .map_err(|error| Error::FailedToParseSamlResponse(DeError::from(error)))?
@@ -426,7 +420,7 @@ impl ServiceProvider {
                 Ok(response) => {
                     return self.validate_parsed_response(response, possible_request_ids);
                 }
-                Err(_) if reduced_from_verified_signature => {
+                Err(_) => {
                     let assertion_xml = verified_assertion_from_response_shell(&reduced_xml)
                         .map_err(Error::FailedToParseSamlAssertion)?;
                     let assertion: Assertion = assertion_xml
@@ -435,9 +429,8 @@ impl ServiceProvider {
                     self.validate_assertion(&assertion, possible_request_ids)?;
                     return Ok(assertion);
                 }
-                Err(error) => return Err(Error::FailedToParseSamlResponse(error)),
             },
-            Some(SamlRootElement::Assertion) if reduced_from_verified_signature => {
+            Some(SamlRootElement::Assertion) => {
                 let assertion: Assertion = reduced_xml
                     .parse()
                     .map_err(Error::FailedToParseSamlAssertion)?;
